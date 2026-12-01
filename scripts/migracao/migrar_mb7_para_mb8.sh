@@ -559,10 +559,27 @@ if [ "$MODO_OUTRO_SERVIDOR" -eq 1 ]; then
   ok "Áudios customizados da migração anterior removidos."
 fi
 
-info "Sincronizando arquivos de áudio de URA (/var/lib/asterisk/sounds/)..."
+info "Sincronizando arquivos de áudio do Asterisk (/var/lib/asterisk/sounds/)..."
 mkdir -p /var/lib/asterisk/sounds
-rsync_origem "/var/lib/asterisk/sounds/" "/var/lib/asterisk/sounds/" || warn "Aviso na cópia de sons."
-ok "Áudios sincronizados."
+rsync_origem "/var/lib/asterisk/sounds/" "/var/lib/asterisk/sounds/" || warn "Aviso na cópia de sons do Asterisk."
+ok "Áudios do Asterisk sincronizados."
+
+info "Sincronizando áudios customizados de URA/IVR do MagnusBilling (/usr/local/src/magnus/sounds/)..."
+ORIGEM_HAS_MAGNUS_SOUNDS=$(ssh_origem "[ -d /usr/local/src/magnus/sounds ] && echo 'SIM' || echo 'NAO'")
+if [ "$ORIGEM_HAS_MAGNUS_SOUNDS" = "SIM" ]; then
+  mkdir -p /usr/local/src/magnus/sounds
+  if [ "$MODO_OUTRO_SERVIDOR" -eq 1 ]; then
+    rsync_origem "/usr/local/src/magnus/sounds/" "/usr/local/src/magnus/sounds/" "--delete" || warn "Aviso na cópia de /usr/local/src/magnus/sounds/."
+  else
+    rsync_origem "/usr/local/src/magnus/sounds/" "/usr/local/src/magnus/sounds/" || warn "Aviso na cópia de /usr/local/src/magnus/sounds/."
+  fi
+  chown -R asterisk:asterisk /usr/local/src/magnus/sounds 2>/dev/null || true
+  chmod -R 775 /usr/local/src/magnus/sounds 2>/dev/null || true
+  QTD_URA_AUDIO=$(find /usr/local/src/magnus/sounds -type f 2>/dev/null | wc -l | tr -d '[:space:]')
+  ok "Áudios de URA sincronizados em /usr/local/src/magnus/sounds/ ($QTD_URA_AUDIO arquivo(s))."
+else
+  info "Diretório /usr/local/src/magnus/sounds/ ausente na origem."
+fi
 
 info "Verificando músicas de espera (/var/lib/asterisk/moh/)..."
 ORIGEM_HAS_MOH=$(ssh_origem "[ -d /var/lib/asterisk/moh ] && echo 'SIM' || echo 'NAO'")

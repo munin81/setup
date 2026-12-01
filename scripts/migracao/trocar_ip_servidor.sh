@@ -288,13 +288,13 @@ coletar_troncos_reg_local() {
     RAW_REG=$(asterisk -rx "pjsip show registrations" 2>/dev/null)
     case "$MODE" in
       ok)
-        printf '%s\n' "$RAW_REG" | awk 'NF >= 3 && $1 !~ /^<Registration/ && $1 !~ /^=/ && $1 != "Objects" && $3 == "Registered" { print $1 }' | LC_ALL=C sort -u
+        printf '%s\n' "$RAW_REG" | awk 'NF >= 3 && $0 !~ /^No objects found/ && $1 !~ /^<Registration/ && $1 !~ /^=/ && $1 != "Objects" && $1 != "No" && $3 == "Registered" { print $1 }' | LC_ALL=C sort -u
         ;;
       fail)
-        printf '%s\n' "$RAW_REG" | awk 'NF >= 3 && $1 !~ /^<Registration/ && $1 !~ /^=/ && $1 != "Objects" && $3 != "Registered" { print $1 " (" $3 ")" }' | LC_ALL=C sort -u
+        printf '%s\n' "$RAW_REG" | awk 'NF >= 3 && $0 !~ /^No objects found/ && $1 !~ /^<Registration/ && $1 !~ /^=/ && $1 != "Objects" && $1 != "No" && $3 != "Registered" { print $1 " (" $3 ")" }' | LC_ALL=C sort -u
         ;;
       total)
-        printf '%s\n' "$RAW_REG" | awk 'NF >= 3 && $1 !~ /^<Registration/ && $1 !~ /^=/ && $1 != "Objects" { c++ } END { print c+0 }'
+        printf '%s\n' "$RAW_REG" | awk 'NF >= 3 && $0 !~ /^No objects found/ && $1 !~ /^<Registration/ && $1 !~ /^=/ && $1 != "Objects" && $1 != "No" { c++ } END { print c+0 }'
         ;;
     esac
   else
@@ -1259,6 +1259,18 @@ confirma "Confirma iniciar a troca de IP de $OLD_IP para $NEW_IP em modo seguro 
 # Backup Completo, Script de Rollback e Watchdog do Deadman Switch
 # =====================================================================
 titulo "PASSO 5/5 — BACKUP, WATCHDOG DE SEGURANÇA E APLICAÇÃO DO NOVO IP"
+
+# Garante arping instalado para enviar Gratuitous ARP em broadcast (evita cache ARP velho na rede local)
+if ! command -v arping >/dev/null 2>&1; then
+  info "Instalando iputils-arping para atualizar o cache ARP da rede automaticamente na virada..."
+  if command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get update -y >/dev/null 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y iputils-arping >/dev/null 2>&1 \
+      && ok "iputils-arping instalado (Gratuitous ARP habilitado)." \
+      || warn "Não foi possível instalar iputils-arping automaticamente (seguirá apenas com ping ao gateway)."
+  fi
+else
+  ok "arping disponível (Gratuitous ARP será enviado na virada)."
+fi
 
 BKP_DIR="/root/backup-troca-ip-$TIMESTAMP"
 mkdir -p "$BKP_DIR/etc_asterisk" "$BKP_DIR/network" "$BKP_DIR/apache2"

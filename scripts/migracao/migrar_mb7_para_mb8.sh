@@ -181,23 +181,28 @@ coletar_dados_origem() {
     read -p "  IP do servidor MB7 de origem (ex: 1.2.3.4): " ORIGEM_IP
   done
 
+  ORIGEM_IP=$(echo "$ORIGEM_IP" | tr -d '[:space:]')
+
   read -p "  Porta SSH da origem [${ORIGEM_PORT:-22022}]: " INPUT_PORT
   ORIGEM_PORT=${INPUT_PORT:-${ORIGEM_PORT:-22022}}
+  ORIGEM_PORT=$(echo "$ORIGEM_PORT" | tr -d '[:space:]')
 
   read -p "  Usuário SSH da origem [${ORIGEM_USER:-root}]: " INPUT_USER
   ORIGEM_USER=${INPUT_USER:-${ORIGEM_USER:-root}}
+  ORIGEM_USER=$(echo "$ORIGEM_USER" | tr -d '[:space:]')
 
-  read -sp "  Senha SSH da origem: " ORIGEM_PASS
+  read -rsp "  Senha SSH da origem: " ORIGEM_PASS
   echo ""
   [ -z "$ORIGEM_PASS" ] && erro "A senha SSH da origem é obrigatória."
 }
 
 coletar_dados_origem
 
+SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o LogLevel=ERROR -o ConnectTimeout=10"
+
 ssh_origem() {
   SSHPASS="$ORIGEM_PASS" sshpass -e ssh \
-    -o StrictHostKeyChecking=accept-new \
-    -o ConnectTimeout=10 \
+    $SSH_OPTS \
     -p "$ORIGEM_PORT" \
     "$ORIGEM_USER@$ORIGEM_IP" "$@"
 }
@@ -207,7 +212,7 @@ rsync_origem() {
   local DST="$2"
   local EXTRA_FLAGS="${3:-}"
   SSHPASS="$ORIGEM_PASS" sshpass -e rsync -a --info=progress2 $EXTRA_FLAGS \
-    -e "ssh -p $ORIGEM_PORT -o StrictHostKeyChecking=accept-new" \
+    -e "ssh -p $ORIGEM_PORT $SSH_OPTS" \
     "$ORIGEM_USER@$ORIGEM_IP:$SRC" "$DST"
 }
 
@@ -228,13 +233,20 @@ trap abortar_migracao SIGINT SIGTERM
 
 while true; do
   info "Testando conexão SSH com o servidor de origem ($ORIGEM_IP:$ORIGEM_PORT)..."
-  if ssh_origem "echo 'OK_SSH'" >/dev/null 2>&1; then
+  SSH_TEST_OUT=$(ssh_origem "echo 'OK_SSH'" 2>&1)
+  SSH_TEST_RC=$?
+  if [ "$SSH_TEST_RC" -eq 0 ] && echo "$SSH_TEST_OUT" | grep -q "OK_SSH"; then
     ok "Conexão SSH com a origem estabelecida com sucesso."
     break
   else
     echo ""
-    warn "Falha ao conectar via SSH no servidor de origem ($ORIGEM_IP:$ORIGEM_PORT)."
-    echo -e "  Para autorizar o IP deste servidor MB8 (${NEGRITO}${MEU_IP_LOCAL:-<IP_MB8>}${NC}) lá no servidor MB7 (${NEGRITO}$ORIGEM_IP${NC}):"
+    warn "Falha ao conectar via SSH no servidor de origem ($ORIGEM_IP:$ORIGEM_PORT) [código: $SSH_TEST_RC]."
+    [ -n "$SSH_TEST_OUT" ] && echo -e "  ${AMARELO}Detalhe retornado pelo SSH:${NC} $(echo "$SSH_TEST_OUT" | tail -n 3 | tr '\n' ' ')"
+    case "$SSH_TEST_RC" in
+      5) warn "Causa (código 5): SENHA INCORRETA ou login root por senha bloqueado na origem. Escolha [A] para digitar novamente." ;;
+      6) warn "Causa (código 6): Chave SSH do host recusada/desconhecida." ;;
+    esac
+    echo -e "  Se o erro for timeout/firewall, autorize o IP deste servidor MB8 (${NEGRITO}${MEU_IP_LOCAL:-<IP_MB8>}${NC}) lá no MB7 (${NEGRITO}$ORIGEM_IP${NC}):"
     echo -e "    • ${AZUL}Pelo menu Magnus Utils no MB7:${NC} Escolha a ${NEGRITO}Opção 4${NC} (ou ${NEGRITO}27${NC}) — Liberar IP no Firewall"
     echo -e "    • ${AZUL}Ou cole este comando direto no terminal do MB7:${NC}"
     echo -e "      ${VERDE}firewall-cmd --zone=public --add-rich-rule='rule family=\"ipv4\" source address=\"${MEU_IP_LOCAL}\" port port=\"${ORIGEM_PORT}\" protocol=\"tcp\" accept' --permanent && firewall-cmd --reload 2>/dev/null; iptables -I INPUT -s ${MEU_IP_LOCAL} -p tcp --dport ${ORIGEM_PORT} -j ACCEPT 2>/dev/null${NC}"

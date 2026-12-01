@@ -362,9 +362,11 @@ capturar_baseline_remoto() {
 
   read -p "  Porta SSH do servidor antigo [$DEFAULT_PORT]: " SRC_PORT
   SRC_PORT=${SRC_PORT:-$DEFAULT_PORT}
+  SRC_PORT=$(echo "$SRC_PORT" | tr -d '[:space:]')
   read -p "  Usuário SSH do servidor antigo [$DEFAULT_USER]: " SRC_USER
   SRC_USER=${SRC_USER:-$DEFAULT_USER}
-  read -sp "  Senha SSH do servidor antigo: " SRC_PASS
+  SRC_USER=$(echo "$SRC_USER" | tr -d '[:space:]')
+  read -rsp "  Senha SSH do servidor antigo: " SRC_PASS
   echo ""
 
   if [ -z "$SRC_PASS" ]; then
@@ -372,21 +374,28 @@ capturar_baseline_remoto() {
     return 1
   fi
 
+  local SRC_SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o LogLevel=ERROR -o ConnectTimeout=10"
+
   info "Conectando em $SRC_USER@$SRC_IP:$SRC_PORT para ler os registros SIP..."
-  if ! SSHPASS="$SRC_PASS" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "echo OK" >/dev/null 2>&1; then
-    warn "Não foi possível conectar via SSH no servidor antigo ($SRC_IP:$SRC_PORT)."
-    info "Verifique se o servidor antigo ainda está ligado e se o IP deste servidor novo está liberado no firewall dele."
+  local SRC_TEST_OUT SRC_TEST_RC
+  SRC_TEST_OUT=$(SSHPASS="$SRC_PASS" sshpass -e ssh $SRC_SSH_OPTS -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "echo OK" 2>&1)
+  SRC_TEST_RC=$?
+  if [ "$SRC_TEST_RC" -ne 0 ] || ! echo "$SRC_TEST_OUT" | grep -q "OK"; then
+    warn "Não foi possível conectar via SSH no servidor antigo ($SRC_IP:$SRC_PORT) [código: $SRC_TEST_RC]."
+    [ -n "$SRC_TEST_OUT" ] && echo -e "  ${AMARELO}Detalhe do SSH:${NC} $(echo "$SRC_TEST_OUT" | tail -n 2 | tr '\n' ' ')"
+    [ "$SRC_TEST_RC" -eq 5 ] && warn "Causa provável: senha incorreta ou login root por senha bloqueado na origem."
+    info "Verifique se o servidor antigo ainda está ligado, se a senha está correta e se o firewall dele libera este IP."
     return 1
   fi
 
   local SRC_ENGINE="chan_sip"
   local RAW_PEERS RAW_REG ONLINE_LIST TRONCOS_LIST TOTAL_CAD TOTAL_ONLINE TOTAL_TREG_OK TOTAL_TREG_CFG
-  if SSHPASS="$SRC_PASS" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "asterisk -rx 'pjsip show contacts' 2>/dev/null | grep -qE 'Contact:|Objects found:'" 2>/dev/null; then
+  if SSHPASS="$SRC_PASS" sshpass -e ssh $SRC_SSH_OPTS -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "asterisk -rx 'pjsip show contacts' 2>/dev/null | grep -qE 'Contact:|Objects found:'" 2>/dev/null; then
     SRC_ENGINE="pjsip"
-    RAW_PEERS=$(SSHPASS="$SRC_PASS" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "asterisk -rx 'pjsip show contacts' 2>/dev/null" || true)
-    RAW_REG=$(SSHPASS="$SRC_PASS" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "asterisk -rx 'pjsip show registrations' 2>/dev/null" || true)
+    RAW_PEERS=$(SSHPASS="$SRC_PASS" sshpass -e ssh $SRC_SSH_OPTS -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "asterisk -rx 'pjsip show contacts' 2>/dev/null" || true)
+    RAW_REG=$(SSHPASS="$SRC_PASS" sshpass -e ssh $SRC_SSH_OPTS -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "asterisk -rx 'pjsip show registrations' 2>/dev/null" || true)
     local SRC_DYN_DB
-    SRC_DYN_DB=$(SSHPASS="$SRC_PASS" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "mysql mbilling -N -e \"SELECT name FROM pkg_sip WHERE host='dynamic' OR host IS NULL OR host='';\" 2>/dev/null" | LC_ALL=C sort -u)
+    SRC_DYN_DB=$(SSHPASS="$SRC_PASS" sshpass -e ssh $SRC_SSH_OPTS -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "mysql mbilling -N -e \"SELECT name FROM pkg_sip WHERE host='dynamic' OR host IS NULL OR host='';\" 2>/dev/null" | LC_ALL=C sort -u)
     local RAW_AORS
     RAW_AORS=$(printf '%s\n' "$RAW_PEERS" | awk '
       $1 == "Contact:" && $2 !~ /^<Aor/ && ($4 == "Avail" || $4 == "NonQual" || $4 == "Created") {
@@ -401,8 +410,8 @@ capturar_baseline_remoto() {
     TRONCOS_LIST=$(printf '%s\n' "$RAW_REG" | awk 'NF >= 3 && $1 !~ /^<Registration/ && $1 !~ /^=/ && $1 != "Objects" && $3 == "Registered" { print $1 }' | LC_ALL=C sort -u)
   else
     SRC_ENGINE="chan_sip"
-    RAW_PEERS=$(SSHPASS="$SRC_PASS" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "asterisk -rx 'sip show peers' 2>/dev/null" || true)
-    RAW_REG=$(SSHPASS="$SRC_PASS" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "asterisk -rx 'sip show registry' 2>/dev/null" || true)
+    RAW_PEERS=$(SSHPASS="$SRC_PASS" sshpass -e ssh $SRC_SSH_OPTS -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "asterisk -rx 'sip show peers' 2>/dev/null" || true)
+    RAW_REG=$(SSHPASS="$SRC_PASS" sshpass -e ssh $SRC_SSH_OPTS -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "asterisk -rx 'sip show registry' 2>/dev/null" || true)
     ONLINE_LIST=$(printf '%s\n' "$RAW_PEERS" | awk '
       NR > 1 && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $3 == "D" && $0 !~ /[[:space:]](UNREACHABLE|UNKNOWN)([[:space:]]|$)/ {
         name = $1; sub(/\/.*/, "", name); if (name != "") print name
@@ -411,8 +420,8 @@ capturar_baseline_remoto() {
     TRONCOS_LIST=$(printf '%s\n' "$RAW_REG" | awk 'NR > 1 && /[[:space:]]Registered[[:space:]]/ { print $3 "@" $1 }' | LC_ALL=C sort -u)
   fi
 
-  TOTAL_CAD=$(SSHPASS="$SRC_PASS" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "mysql mbilling -N -e 'SELECT COUNT(*) FROM pkg_sip;' 2>/dev/null" || echo "0")
-  TOTAL_TREG_CFG=$(SSHPASS="$SRC_PASS" sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "mysql mbilling -N -e \"SELECT COUNT(*) FROM pkg_trunk WHERE status=1 AND (register=1 OR (register_string IS NOT NULL AND register_string != ''));\" 2>/dev/null" || echo "0")
+  TOTAL_CAD=$(SSHPASS="$SRC_PASS" sshpass -e ssh $SRC_SSH_OPTS -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "mysql mbilling -N -e 'SELECT COUNT(*) FROM pkg_sip;' 2>/dev/null" || echo "0")
+  TOTAL_TREG_CFG=$(SSHPASS="$SRC_PASS" sshpass -e ssh $SRC_SSH_OPTS -p "$SRC_PORT" "$SRC_USER@$SRC_IP" "mysql mbilling -N -e \"SELECT COUNT(*) FROM pkg_trunk WHERE status=1 AND (register=1 OR (register_string IS NOT NULL AND register_string != ''));\" 2>/dev/null" || echo "0")
 
   TOTAL_ONLINE=0
   [ -n "$ONLINE_LIST" ] && TOTAL_ONLINE=$(printf '%s\n' "$ONLINE_LIST" | wc -l | tr -d '[:space:]')

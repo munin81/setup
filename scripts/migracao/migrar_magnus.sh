@@ -89,10 +89,11 @@ mysql_local() {
 
 # sshpass -e lê a senha da env SSHPASS (visível só p/ root em /proc/PID/environ),
 # em vez de -p, que exporia a senha no ps aux para qualquer usuário local.
+SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o LogLevel=ERROR -o ConnectTimeout=15"
+
 ssh_origem() {
   SSHPASS="$ORIGEM_PASS" sshpass -e ssh \
-    -o StrictHostKeyChecking=accept-new \
-    -o ConnectTimeout=15 \
+    $SSH_OPTS \
     -p "$ORIGEM_PORT" \
     "$ORIGEM_USER@$ORIGEM_IP" "$@"
 }
@@ -101,7 +102,7 @@ rsync_origem() {
   local SRC="$1"
   local DST="$2"
   SSHPASS="$ORIGEM_PASS" sshpass -e rsync -az --delete \
-    -e "ssh -o StrictHostKeyChecking=accept-new -p $ORIGEM_PORT" \
+    -e "ssh $SSH_OPTS -p $ORIGEM_PORT" \
     "$ORIGEM_USER@$ORIGEM_IP:$SRC" "$DST"
 }
 
@@ -191,7 +192,7 @@ info "Servidor de ORIGEM (de onde vamos copiar):"
 read -p "  IP origem (ex: 1.2.3.4): " ORIGEM_IP
 read -p "  Porta SSH origem [22022]: " ORIGEM_PORT; ORIGEM_PORT=${ORIGEM_PORT:-22022}
 read -p "  Usuário SSH origem [root]: " ORIGEM_USER; ORIGEM_USER=${ORIGEM_USER:-root}
-read -sp "  Senha SSH origem: " ORIGEM_PASS; echo ""
+read -rsp "  Senha SSH origem: " ORIGEM_PASS; echo ""
 
 [ -z "$ORIGEM_IP" ] || [ -z "$ORIGEM_PASS" ] && erro "IP e senha de origem são obrigatórios"
 

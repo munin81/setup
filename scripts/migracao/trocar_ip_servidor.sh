@@ -1598,41 +1598,45 @@ echo -e "  ${NEGRITO}Passo 4:${NC} ${AMARELO}Segurança automática:${NC} se voc
 echo -e "           (ou perder o acesso), este servidor ${NEGRITO}VOLTA SOZINHO para $OLD_IP${NC}!"
 echo ""
 
-nohup bash -c "
-  sleep 3
-  echo \"[\$(date '+%Y-%m-%d %H:%M:%S')] Iniciando transição de rede em $IFACE: $OLD_IP -> $NEW_IP\" >> \"$LOG_FILE\"
+cat << EOF_APPLY > "$CUTOVER_STATE_DIR/apply_ip.sh"
+#!/bin/bash
+sleep 3
+echo "[\$(date '+%Y-%m-%d %H:%M:%S')] Iniciando transição de rede em $IFACE: $OLD_IP -> $NEW_IP" >> "$LOG_FILE"
 
-  # Encerra cliente DHCP caso a máquina tivesse subido via DHCP inicialmente
-  pkill -f \"dhclient.*$IFACE\" 2>/dev/null || true
-  pkill -f \"dhcpcd.*$IFACE\" 2>/dev/null || true
+# Encerra cliente DHCP caso a máquina tivesse subido via DHCP inicialmente (usa -x para nunca matar o próprio script)
+pkill -x dhclient 2>/dev/null || true
+pkill -x dhcpcd 2>/dev/null || true
 
-  # Adiciona o novo IP e gateway e remove o IP antigo da interface
-  ip addr add \"$NEW_IP/$NEW_PREFIX\" dev \"$IFACE\" 2>>\"$LOG_FILE\" || true
-  ip route replace default via \"$NEW_GW\" dev \"$IFACE\" 2>>\"$LOG_FILE\" || true
-  ip addr del \"$OLD_IP/$OLD_PREFIX\" dev \"$IFACE\" 2>>\"$LOG_FILE\" || true
+# Adiciona o novo IP e gateway e remove o IP antigo da interface
+ip addr add "$NEW_IP/$NEW_PREFIX" dev "$IFACE" 2>>"$LOG_FILE" || true
+ip route replace default via "$NEW_GW" dev "$IFACE" 2>>"$LOG_FILE" || true
+ip addr del "$OLD_IP/$OLD_PREFIX" dev "$IFACE" 2>>"$LOG_FILE" || true
 
-  if [ \"$NET_BACKEND\" = \"netplan\" ] && command -v netplan >/dev/null 2>&1; then
-    netplan apply >>\"$LOG_FILE\" 2>&1 || true
-  elif [ \"$NET_BACKEND\" = \"nmcli\" ] && command -v nmcli >/dev/null 2>&1; then
-    nmcli device reapply \"$IFACE\" >>\"$LOG_FILE\" 2>&1 || true
-  fi
+if [ "$NET_BACKEND" = "netplan" ] && command -v netplan >/dev/null 2>&1; then
+  netplan apply >>"$LOG_FILE" 2>&1 || true
+elif [ "$NET_BACKEND" = "nmcli" ] && command -v nmcli >/dev/null 2>&1; then
+  nmcli device reapply "$IFACE" >>"$LOG_FILE" 2>&1 || true
+fi
 
-  # Envia Gratuitous ARP para atualizar imediatamente o switch / bridge Proxmox / roteador
-  if command -v arping >/dev/null 2>&1; then
-    arping -c 3 -A -I \"$IFACE\" \"$NEW_IP\" >>\"$LOG_FILE\" 2>&1 || true
-    arping -c 3 -U -I \"$IFACE\" \"$NEW_IP\" >>\"$LOG_FILE\" 2>&1 || true
-  fi
-  ping -c 2 -W 1 \"$NEW_GW\" >>\"$LOG_FILE\" 2>&1 || true
+# Envia Gratuitous ARP para atualizar imediatamente o switch / bridge Proxmox / roteador
+if command -v arping >/dev/null 2>&1; then
+  arping -c 3 -A -I "$IFACE" "$NEW_IP" >>"$LOG_FILE" 2>&1 || true
+  arping -c 3 -U -I "$IFACE" "$NEW_IP" >>"$LOG_FILE" 2>&1 || true
+fi
+ping -c 2 -W 1 "$NEW_GW" >>"$LOG_FILE" 2>&1 || true
 
-  # Reinicia serviços para assumirem o novo socket/IP
-  systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
-  systemctl restart mariadb 2>>\"$LOG_FILE\" || true
-  systemctl restart apache2 2>>\"$LOG_FILE\" || true
-  systemctl restart asterisk 2>>\"$LOG_FILE\" || true
-  systemctl restart fail2ban 2>>\"$LOG_FILE\" || true
+# Reinicia serviços para assumirem o novo socket/IP
+systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true
+systemctl restart mariadb 2>>"$LOG_FILE" || true
+systemctl restart apache2 2>>"$LOG_FILE" || true
+systemctl restart asterisk 2>>"$LOG_FILE" || true
+systemctl restart fail2ban 2>>"$LOG_FILE" || true
 
-  echo \"[\$(date '+%Y-%m-%d %H:%M:%S')] Cutover de IP aplicado em modo de teste para $NEW_IP (aguardando confirmação do operador).\" >> \"$LOG_FILE\"
-" >>"$LOG_FILE" 2>&1 </dev/null &
+echo "[\$(date '+%Y-%m-%d %H:%M:%S')] Cutover de IP aplicado em modo de teste para $NEW_IP (aguardando confirmação do operador)." >> "$LOG_FILE"
+EOF_APPLY
+chmod 700 "$CUTOVER_STATE_DIR/apply_ip.sh"
+
+nohup bash "$CUTOVER_STATE_DIR/apply_ip.sh" >>"$LOG_FILE" 2>&1 </dev/null &
 disown 2>/dev/null || true
 
 exit 0

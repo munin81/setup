@@ -784,16 +784,52 @@ chmod 0640 /etc/asterisk/res_config_mysql.conf 2>/dev/null
 usermod -aG asterisk www-data 2>/dev/null || true
 ok "Permissões 664 ajustadas."
 
-info "Regenerando peers PJSIP, Filas, DIDs, URAs, IAX e MOH a partir do novo banco..."
-php -r '
-  require "/var/www/html/mbilling/cron.php";
+info "Regenerando troncos PJSIP, ramais PJSIP, IAX, Filas e DIDs a partir do novo banco..."
+# IMPORTANTE: carregar yii.php + config/cron.php SEM chamar ->run() (chamar cron.php diretamente encerra o PHP antes de executar os métodos!)
+REGEN_OUT=$(php -r '
+  require_once "/var/www/html/mbilling/yii/framework/yii.php";
+  Yii::createConsoleApplication("/var/www/html/mbilling/protected/config/cron.php");
   $ast = AsteriskAccess::instance();
-  foreach (["generateSipPeers", "generateSipDid", "generateQueueFile", "generateIvrFile", "generateIaxPeers", "generateMusicOnHold"] as $method) {
-    if (method_exists($ast, $method)) {
-      try { $ast->$method(); } catch (Throwable $e) {}
-    }
+
+  // 1. Ramais SIP -> /etc/asterisk/pjsip_magnus_user.conf
+  if (method_exists($ast, "generateSipPeers")) {
+    $ast->generateSipPeers();
   }
-' 2>/dev/null || true
+
+  // 2. Troncos PJSIP -> /etc/asterisk/pjsip_magnus.conf
+  $selectPjsip = "trunkcode, user, secret, disallow, allow, directmedia, context, dtmfmode, insecure, nat, qualify, type, host, fromdomain, fromuser, register_string, port, transport, encryption, sendrpid, maxuse, sip_config";
+  $trunksPjsip = Trunk::model()->findAll([
+    "select"    => $selectPjsip,
+    "condition" => "providertech = :key AND status = 1",
+    "params"    => [":key" => "pjsip"],
+  ]);
+  if (count($trunksPjsip)) {
+    $ast->writeAsteriskFile($trunksPjsip, "/etc/asterisk/pjsip_magnus.conf", "trunkcode");
+  }
+
+  // 3. Troncos IAX -> /etc/asterisk/iax_magnus.conf
+  $selectIax = "trunkcode, user, secret, disallow, allow, directmedia, context, dtmfmode, insecure, nat, qualify, type, host, register_string, sip_config";
+  $trunksIax = Trunk::model()->findAll([
+    "select"    => $selectIax,
+    "condition" => "providertech = :key AND status = 1",
+    "params"    => [":key" => "iax2"],
+  ]);
+  if (count($trunksIax)) {
+    $ast->writeAsteriskFile($trunksIax, "/etc/asterisk/iax_magnus.conf", "trunkcode");
+  }
+
+  // 4. Ramais IAX, Filas e DIDs
+  if (method_exists($ast, "generateIaxPeers"))  $ast->generateIaxPeers();
+  if (method_exists($ast, "generateQueueFile")) $ast->generateQueueFile();
+  if (method_exists($ast, "writeDidContext"))   $ast->writeDidContext();
+  echo "REGEN_OK:" . count($trunksPjsip);
+' 2>&1 || true)
+
+if echo "$REGEN_OUT" | grep -q "REGEN_OK:"; then
+  ok "Regeneração PHP concluída ($(stat -c%s /etc/asterisk/pjsip_magnus_user.conf 2>/dev/null || echo 0) bytes em pjsip_magnus_user.conf, $(stat -c%s /etc/asterisk/pjsip_magnus.conf 2>/dev/null || echo 0) bytes em pjsip_magnus.conf)."
+else
+  warn "Aviso durante regeneração PJSIP: $(echo "$REGEN_OUT" | tail -n 3 | tr '\n' ' ')"
+fi
 
 # Regra 2.3: Limpeza defensiva de eventual diretiva from_user= residual em pjsip_magnus_user.conf
 if [ -f "/etc/asterisk/pjsip_magnus_user.conf" ] && grep -q "^from_user=" /etc/asterisk/pjsip_magnus_user.conf 2>/dev/null; then
@@ -879,7 +915,13 @@ if [[ "$START_ASTERISK_MB8" =~ ^[Ss]$ ]]; then
 fi
 
 PJSIP_ENDPOINTS=$(asterisk -rx "pjsip show endpoints" 2>/dev/null | grep -c "Endpoint:")
-info "Endpoints PJSIP carregados: $PJSIP_ENDPOINTS"
+if [ "${PJSIP_ENDPOINTS:-0}" -gt 0 ]; then
+  ok "Endpoints PJSIP carregados na memória: $PJSIP_ENDPOINTS"
+elif [[ "$START_ASTERISK_MB8" =~ ^[Ss]$ ]]; then
+  warn "ALERTA CRÍTICO: 0 endpoints PJSIP carregados! Verifique /etc/asterisk/pjsip_magnus_user.conf e /etc/asterisk/pjsip_magnus.conf antes de fazer o cutover de IP!"
+else
+  info "Endpoints PJSIP carregados: $PJSIP_ENDPOINTS (Asterisk mantido parado)"
+fi
 
 PJSIP_REGS=$(asterisk -rx "pjsip show registrations" 2>/dev/null | grep -c "OutboundRegistration:")
 info "Registros outbound PJSIP: $PJSIP_REGS"

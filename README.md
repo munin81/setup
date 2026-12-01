@@ -21,7 +21,28 @@ Execute diretamente em qualquer servidor como `root`:
 bash <(curl -sSL https://raw.githubusercontent.com/munin81/setup/main/setup.sh)
 ```
 
-> Na primeira execução, o utilitário clona o repositório em `/root/magnus-utils` e mantém-se sincronizado automaticamente a cada inicialização.
+> Na primeira execução, o utilitário clona o repositório em `/opt/magnus-utils` e mantém-se sincronizado automaticamente a cada inicialização.
+
+---
+
+## Passo a Passo Rápido: Migração MB7 ➔ MB8
+
+> **Antes de começar:** tenha o **console KVM/Proxmox aberto** nos dois servidores e um servidor **NOVO (Debian 12)** com IP temporário.
+
+| Etapa | Onde fazer | Opção no menu | O que acontece |
+| :---: | :--- | :---: | :--- |
+| **1** | **MB8 (Novo)** | `9` → `18` | Instala o MagnusBilling 8 limpo e garante o fuso horário do Brasil. |
+| **2** | **MB7 (Antigo)** | `4` *(ou `L` → `27`)* | Libera o IP temporário do servidor novo no firewall para permitir a cópia via SSH. |
+| **3** | **MB8 (Novo)** | `10` | Copia banco e áudios, converte para PJSIP e **já salva a foto dos ramais SIP online no antigo**. |
+| **4** | **MB8 (Novo)** | Painel Web | Valida login, troncos PJSIP e DIDs no IP temporário *(e configura SSL `6`, WebRTC `8`, SSH `2`, Web `3` se usar)*. |
+| **5** | **MB8 (Novo)** | `12` | Inicia a **Troca de IP segura**: atualiza a foto dos ramais **com o antigo ainda ligado**, configura o **relógio de 10 min**, pede para **desligar o MB7 antigo** e aplica o IP de produção. |
+| **6** | **MB8 (Novo IP)** | `confirmar-cutover` | Reconecte via SSH no IP de produção e digite `confirmar-cutover` para ver o placar **Antes vs Agora** dos ramais voltando. |
+
+**Na tela `confirmar-cutover` (durante o período de teste):**
+- **`[+]`** → Soma **+5 minutos** no relógio de segurança *(pode repetir quantas vezes precisar)*.
+- **`[L]`** → Mostra a lista exata de quem já registrou e de quem ainda falta.
+- **`[C]`** → Digite **`CONFIRMAR`** quando os ramais e ligações estiverem OK *(desliga a reversão automática)*.
+- **`[R]`** → Reverte o IP na hora *(se não fizer nada, ao acabar o tempo o servidor volta sozinho para o IP temporário e você pode religar o MB7 antigo sem conflito)*.
 
 ---
 
@@ -51,7 +72,7 @@ bash <(curl -sSL https://raw.githubusercontent.com/munin81/setup/main/setup.sh)
 | **9** | `instalar_magnus.sh --mb8` | Instalação limpa oficial do MagnusBilling 8 (Asterisk 20 + PJSIP nativo). |
 | **10** | `migrar_mb7_para_mb8.sh` | Migração automatizada `MB7 ➔ MB8` via SSH: modo não-invasivo na origem, dump e importação do banco, preservação de tabelas novas do MB8, execução do `UpdateMysql.php`, sanitização de `fromuser` em contas SIP dinâmicas, auto-healing de `extensions_magnus.conf`, sincronização de fuso horário e transferência de áudios/gravações via `rsync`. |
 | **11** | `atualizar_mb8.sh` | Atualização segura do MagnusBilling 8 com backup prévio completo, `update.sh`, `UpdateMysql.php`, proteção de `extensions_magnus.conf`, ajuste de timezone do PHP e smoke test pós-update. |
-| **12** | `trocar_ip_servidor.sh` | Cutover de produção: transfere o IP público do servidor antigo para o servidor novo (atualizando `/etc/network/interfaces` ou Netplan, `pjsip.conf`/`sip.conf`, MariaDB e firewall) com **rollback automático em 5 minutos** caso o acesso SSH não seja confirmado. |
+| **12** | `trocar_ip_servidor.sh` | Cutover seguro de produção: captura baseline de ramais SIP online no servidor antigo, transfere o IP público para o servidor novo com **Deadman Switch real (mínimo 10 minutos, extensível em degraus de +5 min)** e painel comparativo em tempo real de ramais SIP e troncos (`confirmar-cutover`) antes de tornar a troca definitiva. |
 
 #### Manutenção de Banco, CDR e Sistema
 | Opção | Script | Descrição |

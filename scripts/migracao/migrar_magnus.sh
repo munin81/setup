@@ -1,7 +1,10 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — migrar_magnus.sh
-# Versão: 5.2.1 (08 de junho de 2026)
+# Versão: 5.3 (27 de novembro de 2026)
+# Mudança v5.2.1 → v5.3:
+#   - Fase 3: captura snapshot de contas SIP e troncos registrados na origem
+#             em /var/lib/magnus-utils/sip-baseline/ para conferência no cutover de IP
 # Mudança v5.2 → v5.2.1:
 #   - Fase 2: pergunta separadamente nome+IP do usuário admin (DBeaver)
 #             e (opcional) nome+IP do usuário API (N8N)
@@ -255,6 +258,48 @@ ok "Magnus no destino: ${DESTINO_MAGNUS_VER:-desconhecido}"
 if [ "$ORIGEM_MAGNUS_VER" != "$DESTINO_MAGNUS_VER" ] && [ -n "$ORIGEM_MAGNUS_VER" ] && [ -n "$DESTINO_MAGNUS_VER" ]; then
   warn "Versões diferentes! Origem=$ORIGEM_MAGNUS_VER  Destino=$DESTINO_MAGNUS_VER"
   confirma "Prosseguir mesmo assim?"
+fi
+
+# Captura baseline de contas SIP registradas na origem para comparação na troca de IP
+info "Capturando lista de contas SIP registradas agora no servidor de origem..."
+BASELINE_DIR="/var/lib/magnus-utils/sip-baseline"
+ORIGEM_RAW_PEERS=$(ssh_origem "asterisk -rx 'sip show peers' 2>/dev/null" || true)
+ORIGEM_RAW_REGISTRY=$(ssh_origem "asterisk -rx 'sip show registry' 2>/dev/null" || true)
+ORIGEM_RAMAIS_TOTAL=$(ssh_origem "mysql mbilling -N -e 'SELECT COUNT(*) FROM pkg_sip;' 2>/dev/null" || echo "0")
+ORIGEM_RAMAIS_ONLINE_LIST=$(printf '%s\n' "$ORIGEM_RAW_PEERS" | awk '
+  NR > 1 && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $3 == "D" && $0 !~ /[[:space:]](UNREACHABLE|UNKNOWN)([[:space:]]|$)/ {
+    name = $1; sub(/\/.*/, "", name); if (name != "") print name
+  }
+' | LC_ALL=C sort -u)
+ORIGEM_TRONCOS_REG_ONLINE_LIST=$(printf '%s\n' "$ORIGEM_RAW_REGISTRY" | awk '
+  NR > 1 && /[[:space:]]Registered[[:space:]]/ { print $3 "@" $1 }
+' | LC_ALL=C sort -u)
+ORIGEM_RAMAIS_ONLINE=0
+[ -n "$ORIGEM_RAMAIS_ONLINE_LIST" ] && ORIGEM_RAMAIS_ONLINE=$(printf '%s\n' "$ORIGEM_RAMAIS_ONLINE_LIST" | wc -l | tr -d '[:space:]')
+ORIGEM_TRONCOS_REG_ONLINE=0
+[ -n "$ORIGEM_TRONCOS_REG_ONLINE_LIST" ] && ORIGEM_TRONCOS_REG_ONLINE=$(printf '%s\n' "$ORIGEM_TRONCOS_REG_ONLINE_LIST" | wc -l | tr -d '[:space:]')
+
+if [ -n "$ORIGEM_RAW_PEERS" ]; then
+  mkdir -p "$BASELINE_DIR"
+  chmod 700 "$BASELINE_DIR"
+  printf '%s\n' "$ORIGEM_RAW_PEERS" > "$BASELINE_DIR/raw_peers.txt"
+  printf '%s\n' "$ORIGEM_RAW_REGISTRY" > "$BASELINE_DIR/raw_registry.txt"
+  [ -n "$ORIGEM_RAMAIS_ONLINE_LIST" ] && printf '%s\n' "$ORIGEM_RAMAIS_ONLINE_LIST" > "$BASELINE_DIR/ramais_online.list" || : > "$BASELINE_DIR/ramais_online.list"
+  [ -n "$ORIGEM_TRONCOS_REG_ONLINE_LIST" ] && printf '%s\n' "$ORIGEM_TRONCOS_REG_ONLINE_LIST" > "$BASELINE_DIR/troncos_registrados.list" || : > "$BASELINE_DIR/troncos_registrados.list"
+  cat << EOF_META > "$BASELINE_DIR/meta.env"
+BASELINE_DATE="$(date '+%d/%m/%Y %H:%M:%S')"
+BASELINE_EPOCH="$(date +%s)"
+ORIGEM_IP="$ORIGEM_IP"
+ORIGEM_PORT="$ORIGEM_PORT"
+ORIGEM_USER="$ORIGEM_USER"
+ORIGEM_ENGINE="chan_sip"
+TOTAL_RAMAIS_CADASTRADOS="$ORIGEM_RAMAIS_TOTAL"
+TOTAL_RAMAIS_ONLINE="$ORIGEM_RAMAIS_ONLINE"
+TOTAL_TRONCOS_REG_CONFIG="$ORIGEM_TRONCOS_REG_ONLINE"
+TOTAL_TRONCOS_REG_ONLINE="$ORIGEM_TRONCOS_REG_ONLINE"
+EOF_META
+  chmod 600 "$BASELINE_DIR"/* 2>/dev/null || true
+  ok "Baseline SIP salvo: $ORIGEM_RAMAIS_ONLINE ramal(is) online e $ORIGEM_TRONCOS_REG_ONLINE tronco(s) registrados na origem."
 fi
 
 # =====================================================================

@@ -1,10 +1,11 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — migrar_mb7_para_mb8.sh
-# Versão: 2.0 (05 de novembro de 2026)
+# Versão: 2.1 (27 de novembro de 2026)
 # Função: Migração Side-by-Side de dados de MagnusBilling 7 para
 #         servidor novo com MagnusBilling 8 (Asterisk 20 + PJSIP), com
 #         suporte completo a re-migração limpa (mesmo MB7 ou outro MB7)
+#         e captura de baseline de contas SIP registradas na origem
 # Autor: Comunidade MagnusBilling
 #
 # Pré-requisitos:
@@ -293,14 +294,78 @@ ORIGEM_DIDS=$(ssh_origem "mysql -N -e 'SELECT COUNT(*) FROM mbilling.pkg_did;' 2
 ORIGEM_CDRS=$(ssh_origem "mysql -N -e 'SELECT COUNT(*) FROM mbilling.pkg_cdr;' 2>/dev/null" || echo "0")
 ORIGEM_REG_TRUNKS=$(ssh_origem "mysql -N -e \"SELECT COUNT(*) FROM mbilling.pkg_trunk WHERE status=1 AND (register=1 OR (register_string IS NOT NULL AND register_string != ''));\" 2>/dev/null" || echo "0")
 
+# Captura do snapshot de contas SIP efetivamente registradas (online) no servidor antigo
+info "Consultando contas SIP e troncos registrados em tempo real no Asterisk da origem..."
+BASELINE_DIR="/var/lib/magnus-utils/sip-baseline"
+ORIGEM_RAW_PEERS=$(ssh_origem "asterisk -rx 'sip show peers' 2>/dev/null" || true)
+ORIGEM_RAW_REGISTRY=$(ssh_origem "asterisk -rx 'sip show registry' 2>/dev/null" || true)
+
+ORIGEM_RAMAIS_ONLINE_LIST=$(printf '%s\n' "$ORIGEM_RAW_PEERS" | awk '
+  NR > 1 && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $3 == "D" && $0 !~ /[[:space:]](UNREACHABLE|UNKNOWN)([[:space:]]|$)/ {
+    name = $1
+    sub(/\/.*/, "", name)
+    if (name != "") print name
+  }
+' | LC_ALL=C sort -u)
+
+ORIGEM_TRONCOS_REG_ONLINE_LIST=$(printf '%s\n' "$ORIGEM_RAW_REGISTRY" | awk '
+  NR > 1 && /[[:space:]]Registered[[:space:]]/ {
+    print $3 "@" $1
+  }
+' | LC_ALL=C sort -u)
+
+if [ -n "$ORIGEM_RAMAIS_ONLINE_LIST" ]; then
+  ORIGEM_RAMAIS_ONLINE=$(printf '%s\n' "$ORIGEM_RAMAIS_ONLINE_LIST" | wc -l | tr -d '[:space:]')
+else
+  ORIGEM_RAMAIS_ONLINE=0
+fi
+
+if [ -n "$ORIGEM_TRONCOS_REG_ONLINE_LIST" ]; then
+  ORIGEM_TRONCOS_REG_ONLINE=$(printf '%s\n' "$ORIGEM_TRONCOS_REG_ONLINE_LIST" | wc -l | tr -d '[:space:]')
+else
+  ORIGEM_TRONCOS_REG_ONLINE=0
+fi
+
+if [ $DRY_RUN -eq 0 ] && [ -n "$ORIGEM_RAW_PEERS" ]; then
+  mkdir -p "$BASELINE_DIR"
+  chmod 700 "$BASELINE_DIR"
+  printf '%s\n' "$ORIGEM_RAW_PEERS" > "$BASELINE_DIR/raw_peers.txt"
+  printf '%s\n' "$ORIGEM_RAW_REGISTRY" > "$BASELINE_DIR/raw_registry.txt"
+  if [ -n "$ORIGEM_RAMAIS_ONLINE_LIST" ]; then
+    printf '%s\n' "$ORIGEM_RAMAIS_ONLINE_LIST" > "$BASELINE_DIR/ramais_online.list"
+  else
+    : > "$BASELINE_DIR/ramais_online.list"
+  fi
+  if [ -n "$ORIGEM_TRONCOS_REG_ONLINE_LIST" ]; then
+    printf '%s\n' "$ORIGEM_TRONCOS_REG_ONLINE_LIST" > "$BASELINE_DIR/troncos_registrados.list"
+  else
+    : > "$BASELINE_DIR/troncos_registrados.list"
+  fi
+  cat << EOF_META > "$BASELINE_DIR/meta.env"
+BASELINE_DATE="$(date '+%d/%m/%Y %H:%M:%S')"
+BASELINE_EPOCH="$(date +%s)"
+ORIGEM_IP="$ORIGEM_IP"
+ORIGEM_PORT="$ORIGEM_PORT"
+ORIGEM_USER="$ORIGEM_USER"
+ORIGEM_ENGINE="chan_sip"
+TOTAL_RAMAIS_CADASTRADOS="$ORIGEM_RAMAIS"
+TOTAL_RAMAIS_ONLINE="$ORIGEM_RAMAIS_ONLINE"
+TOTAL_TRONCOS_REG_CONFIG="$ORIGEM_REG_TRUNKS"
+TOTAL_TRONCOS_REG_ONLINE="$ORIGEM_TRONCOS_REG_ONLINE"
+EOF_META
+  chmod 600 "$BASELINE_DIR"/* 2>/dev/null || true
+  ok "Baseline de contas SIP registradas salvo em $BASELINE_DIR (será usado na conferência da troca de IP)."
+fi
+
 echo ""
 echo "  Resumo dos registros encontrados no MB7:"
-echo "    • Usuários:        $ORIGEM_USERS"
-echo "    • Troncos (SIP):   $ORIGEM_TRUNKS (serão convertidos para PJSIP)"
-echo "    • Troncos c/ Reg:  $ORIGEM_REG_TRUNKS (registro outbound em operadora)"
-echo "    • Ramais SIP:      $ORIGEM_RAMAIS"
-echo "    • DIDs:            $ORIGEM_DIDS"
-echo "    • Registros CDR:   $ORIGEM_CDRS"
+echo "    • Usuários:              $ORIGEM_USERS"
+echo "    • Troncos (SIP):         $ORIGEM_TRUNKS (serão convertidos para PJSIP)"
+echo "    • Troncos c/ Registro:   $ORIGEM_TRONCOS_REG_ONLINE online agora (de $ORIGEM_REG_TRUNKS configurados)"
+echo "    • Ramais SIP no banco:   $ORIGEM_RAMAIS cadastrados"
+echo -e "    • Ramais SIP ONLINE:     ${VERDE}${NEGRITO}$ORIGEM_RAMAIS_ONLINE registrados agora no servidor antigo${NC}"
+echo "    • DIDs:                  $ORIGEM_DIDS"
+echo "    • Registros CDR:         $ORIGEM_CDRS"
 echo ""
 
 # Checagem de módulo comercial app_mbilling conforme documentação oficial
@@ -824,8 +889,9 @@ echo -e "${NEGRITO}PRÓXIMOS PASSOS OBRIGATÓRIOS (conforme wiki oficial):${NC}"
 echo "  1. Acesse o painel web no novo servidor e valide o login do administrador."
 echo "  2. Revise os troncos convertidos para PJSIP no menu Troncos (Codecs, NAT, Qualify, Registros)."
 echo "  3. Execute ligações de teste (entrada e saída) validando tarifação e áudio bidirecional."
-echo "  4. Para Cutover com impacto zero: desligue o servidor antigo e use a Opção 12 do menu"
-echo "     (Trocar IP do Servidor) para assumir o IP de produção neste servidor novo."
+echo "  4. Para Cutover seguro (com contagem de ramais SIP e reversão automática de 10 min):"
+echo "     use a Opção 12 do menu (Trocar IP do Servidor). O baseline de $ORIGEM_RAMAIS_ONLINE ramal(is)"
+echo "     registrado(s) no servidor antigo já foi salvo e pode ser atualizado antes de desligá-lo."
 echo "  5. Se necessário, configure o certificado SSL gratuito via Opção 6 e WebRTC via Opção 8 do menu."
 echo ""
 echo -e "${NEGRITO}ROLLBACK (caso precise voltar o servidor novo ao estado limpo inicial):${NC}"

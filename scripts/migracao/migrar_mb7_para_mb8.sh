@@ -231,7 +231,28 @@ abortar_migracao() {
 }
 trap abortar_migracao SIGINT SIGTERM
 
+# Garante que o Fail2ban LOCAL deste MB8 não bloqueie o IP do servidor antigo antes ou durante a migração
+proteger_origem_no_fail2ban_local() {
+  local IP_ALVO="$1"
+  [ -z "$IP_ALVO" ] && return 0
+  if command -v fail2ban-client >/dev/null 2>&1 && systemctl is-active fail2ban >/dev/null 2>&1; then
+    # Checagem instantânea no kernel (evita varrer listas grandes no socket do Fail2ban)
+    if iptables -S 2>/dev/null | grep -E "f2b-|fail2ban-" | grep -qF "$IP_ALVO"; then
+      warn "O Fail2ban LOCAL deste MB8 havia bloqueado o IP da origem ($IP_ALVO) — desbloqueando agora..."
+      for JAIL in asterisk-iptables asterisk sshd ssh; do
+        timeout 3 fail2ban-client set "$JAIL" unbanip "$IP_ALVO" >/dev/null 2>&1 || true
+      done
+      ok "IP $IP_ALVO desbloqueado no Fail2ban local."
+    fi
+    # Adiciona na lista de exceção em runtime para impedir re-ban durante o dump/rsync
+    for JAIL in asterisk-iptables asterisk sshd; do
+      timeout 3 fail2ban-client set "$JAIL" addignoreip "$IP_ALVO" >/dev/null 2>&1 || true
+    done
+  fi
+}
+
 while true; do
+  proteger_origem_no_fail2ban_local "$ORIGEM_IP"
   info "Testando conexão SSH com o servidor de origem ($ORIGEM_IP:$ORIGEM_PORT)..."
   SSH_TEST_OUT=$(ssh_origem "echo 'OK_SSH'" 2>&1)
   SSH_TEST_RC=$?

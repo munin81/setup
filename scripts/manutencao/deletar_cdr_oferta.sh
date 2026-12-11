@@ -7,7 +7,7 @@
 #
 # Pré-requisitos:
 #   - Rodar como root (para backup em /root e leitura de credenciais)
-#   - Magnus 7.x + MariaDB acessível em localhost
+#   - MagnusBilling 8.x + MariaDB acessível em localhost
 #
 # Uso: bash deletar_cdr_oferta.sh
 #

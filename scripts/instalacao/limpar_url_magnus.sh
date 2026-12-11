@@ -3,7 +3,7 @@
 # Magnus Utilities — limpar_url_magnus.sh
 # Versão: 2.0 (24 de outubro de 2026)
 # Função: Alterar o DocumentRoot do Apache para remover o /mbilling da URL
-#         no MagnusBilling 8 e 7 (com compatibilidade retroativa e opção de desfazer)
+#         no MagnusBilling 8 (com compatibilidade retroativa e opção de desfazer)
 # Autor: Comunidade MagnusBilling
 #
 # Pré-requisitos:

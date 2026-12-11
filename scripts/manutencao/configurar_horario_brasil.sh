@@ -5,7 +5,7 @@
 # Função: Verificar e ajustar o fuso horário (Timezone) e sincronismo NTP
 #         do servidor (Linux, PHP php.ini + magnusbilling.ini, MariaDB,
 #         Asterisk e Cron) para os fusos oficiais do Brasil, corrigindo
-#         divergências de horário (+3h UTC) nos CDRs e painel do MB8/MB7.
+#         divergências de horário (+3h UTC) nos CDRs e painel do MB8.
 # Autor: Comunidade MagnusBilling
 #
 # Pré-requisitos:

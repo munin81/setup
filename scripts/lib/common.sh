@@ -1,11 +1,14 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — Funções comuns e compartilhadas
-# Versão: 2.1 (30/11/2026)
+# Versão: 2.3 (11/12/2026)
 # Função: Prover formatação, cores, funções úteis de validação e
 #         detector de mudanças de arquitetura do MagnusBilling 8
 # Autor: Comunidade MagnusBilling
 # =====================================================================
+
+# Garante /usr/sbin e /sbin no PATH (evita falhas ao entrar via 'su' sem '-')
+export PATH="/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}"
 
 # Cores e logs padronizados
 VERDE='\033[0;32m'
@@ -41,9 +44,9 @@ backup_arquivo() {
 # =====================================================================
 # Baseline Homologado do MagnusBilling 8 (Detector de Drift de Arquitetura)
 # =====================================================================
-MB8_HOMOLOGATED_COMMIT="efd20ad8fa9976840f53c5f3ac5037140c8f8f1f"
-MB8_HOMOLOGATED_SHORT="efd20ad"
-MB8_HOMOLOGATED_DATE="2026-11-24"
+MB8_HOMOLOGATED_COMMIT="7722ae4e5aae2b01c4082eecfd09169010b0c3ad"
+MB8_HOMOLOGATED_SHORT="7722ae4"
+MB8_HOMOLOGATED_DATE="2026-12-10"
 MB8_UPSTREAM_REPO="magnussolution/magnusbilling"
 MB8_UPSTREAM_BRANCH="source"
 

@@ -1,11 +1,14 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — setup.sh
-# Versão: 3.0 (24 de outubro de 2026)
-# Função: Painel de Controle Interativo paginado para MagnusBilling 8 (Principal)
-#         e MagnusBilling 7 (Legado)
+# Versão: 4.0 (09 de dezembro de 2026)
+# Função: Painel de Controle Interativo para MagnusBilling 8 (Asterisk 20 + PJSIP)
+#         com suporte mantido apenas à migração MB7 -> MB8
 # Autor: Comunidade MagnusBilling
 # =====================================================================
+
+# Garante /usr/sbin e /sbin no PATH (evita falhas ao entrar via 'su' sem '-')
+export PATH="/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}"
 
 # Verifica se o diretório do projeto já existe
 PROJECT_DIR="/opt/magnus-utils"
@@ -70,8 +73,6 @@ else
     titulo() { echo ""; echo -e "${NEGRITO}${AZUL}═══ $1 ═══${NC}"; }
 fi
 
-CURRENT_PAGE=1
-
 show_header() {
     clear
     echo -e "${NEGRITO}${AZUL}"
@@ -86,13 +87,14 @@ show_header() {
                |___/                                    
 EOF_ASCII
     echo -e "${NC}"
-    echo -e "  ${NEGRITO}Bem-vindo ao Magnus Utils${NC} — Automação e Gerenciamento VoIP"
+    echo -e "  ${NEGRITO}Bem-vindo ao Magnus Utils${NC} — Automação e Gerenciamento VoIP (MagnusBilling 8)"
+    echo -e "  ${AMARELO}⚠ Aviso: Suporte ao MagnusBilling 7 descontinuado (mantida apenas migração MB7 ➔ MB8).${NC}"
     echo ""
 }
 
-show_page_1() {
+show_menu() {
     show_header
-    echo -e "${NEGRITO}${VERDE}▶ PÁGINA 1/2 — MAGNUSBILLING 8 (PRIORIDADE / PRODUÇÃO ATUAL)${NC}"
+    echo -e "${NEGRITO}${VERDE}▶ MAGNUSBILLING 8 (ASTERISK 20 + PJSIP)${NC}"
     echo "=================================================================="
     echo -e "${NEGRITO}${AZUL}                  [ SEGURANÇA E FIREWALL ]${NC}"
     echo "=================================================================="
@@ -146,60 +148,16 @@ show_page_1() {
     echo -e "    ${AZUL}↳${NC} Corrige horário +3h UTC nos CDRs e sincroniza Brasília/Cuiabá/Manaus/Acre."
     echo ""
     echo "=================================================================="
-    echo -e " ${NEGRITO}[L]${NC} 👉 Ver ferramentas LEGADAS (MagnusBilling 7)"
     echo -e " ${NEGRITO}[0]${NC} Sair"
     echo "=================================================================="
-    read -p "Opção [1-18 ou L]: " OPTION
-}
-
-show_page_2() {
-    show_header
-    echo -e "${NEGRITO}${AMARELO}▶ PÁGINA 2/2 — MAGNUSBILLING 7 (LEGADO / CENTOS / DEBIAN 10-11)${NC}"
-    echo "=================================================================="
-    echo -e "${NEGRITO}${AZUL}                 [ UTILITÁRIOS LEGADOS MB7 ]${NC}"
-    echo "=================================================================="
-    echo -e " ${NEGRITO}21.${NC} Instalação Oficial do MagnusBilling 7 Legado"
-    echo -e "    ${AZUL}↳${NC} Script de instalação clássica do MB7 com chan_sip."
-    echo -e " ${NEGRITO}22.${NC} Migrar Dados entre Servidores MagnusBilling 7 (MB7 ➔ MB7)"
-    echo -e "    ${AZUL}↳${NC} Conecta via SSH, migra banco e peers chan_sip entre dois servidores MB7."
-    echo -e " ${NEGRITO}23.${NC} Configurar Certificado SSL — MagnusBilling 7 Legado"
-    echo -e "    ${AZUL}↳${NC} Emissão e configuração de SSL no Apache para servidores MB7 clássicos."
-    echo -e " ${NEGRITO}24.${NC} Auditoria de Saúde e Segurança (Health Check Legado)"
-    echo -e "    ${AZUL}↳${NC} Varre serviços, corrige permissões dos confs e alerta erros."
-    echo -e " ${NEGRITO}25.${NC} Blindagem de Firewall IPtables (Legado MB7)"
-    echo -e "    ${AZUL}↳${NC} Script de regras iptables puras clássicas da documentação antiga do MB7."
-    echo -e " ${NEGRITO}26.${NC} Trocar IP do Servidor (Cutover Seguro c/ Deadman 10 min + Monitor SIP)"
-    echo -e "    ${AZUL}↳${NC} Assume IP de produção com reversão automática (10 min, +5 min/degrau) e placar de ramais SIP."
-    echo -e " ${NEGRITO}27.${NC} Liberar IP no Firewall (Autorizar MB8 para Migração / SSH)"
-    echo -e "    ${AZUL}↳${NC} Libera o IP do servidor novo (MB8) no firewalld/iptables e fail2ban deste MB7."
-    echo -e " ${NEGRITO}28.${NC} Verificar e Ajustar Fuso Horário do Brasil (Linux, PHP e MariaDB)"
-    echo -e "    ${AZUL}↳${NC} Corrige horário +3h UTC nos CDRs e sincroniza Brasília/Cuiabá/Manaus/Acre."
-    echo ""
-    echo "=================================================================="
-    echo -e " ${NEGRITO}[V]${NC} 👈 VOLTAR para o MagnusBilling 8 (Principal)"
-    echo -e " ${NEGRITO}[0]${NC} Sair"
-    echo "=================================================================="
-    read -p "Opção [21-28 ou V]: " OPTION
+    read -p "Opção [1-18 ou 0]: " OPTION
 }
 
 while true; do
-    if [ "$CURRENT_PAGE" -eq 1 ]; then
-        show_page_1
-    else
-        show_page_2
-    fi
-
-    # Tratamento de navegação exclusivamente por letras (sem colisão com números de scripts)
-    if [[ "$OPTION" =~ ^[LlPp]$ ]] && [ "$CURRENT_PAGE" -eq 1 ]; then
-        CURRENT_PAGE=2
-        continue
-    elif [[ "$OPTION" =~ ^[VvAaMm]$ ]] && [ "$CURRENT_PAGE" -eq 2 ]; then
-        CURRENT_PAGE=1
-        continue
-    fi
+    show_menu
 
     case $OPTION in
-        # --- PÁGINA 1: MB8 ---
+        # --- MENU PRINCIPAL: MAGNUSBILLING 8 ---
         1)
             bash "$PROJECT_DIR/scripts/diagnostico/verificar_seguranca_magnus.sh"
             echo ""
@@ -286,48 +244,6 @@ while true; do
             read -p "Pressione ENTER para voltar ao menu..."
             ;;
         18)
-            bash "$PROJECT_DIR/scripts/manutencao/configurar_horario_brasil.sh"
-            echo ""
-            read -p "Pressione ENTER para voltar ao menu..."
-            ;;
-
-        # --- PÁGINA 2: MB7 LEGADO ---
-        21)
-            bash "$PROJECT_DIR/scripts/instalacao/instalar_magnus.sh"
-            echo ""
-            read -p "Pressione ENTER para voltar ao menu..."
-            ;;
-        22)
-            bash "$PROJECT_DIR/scripts/migracao/migrar_magnus.sh"
-            echo ""
-            read -p "Pressione ENTER para voltar ao menu..."
-            ;;
-        23)
-            bash "$PROJECT_DIR/scripts/instalacao/configurar_ssl_mb7_legado.sh"
-            echo ""
-            read -p "Pressione ENTER para voltar ao menu..."
-            ;;
-        24)
-            bash "$PROJECT_DIR/scripts/diagnostico/magnus-health-check.sh"
-            echo ""
-            read -p "Pressione ENTER para voltar ao menu..."
-            ;;
-        25)
-            bash "$PROJECT_DIR/scripts/instalacao/iptables-magnus.sh"
-            echo ""
-            read -p "Pressione ENTER para voltar ao menu..."
-            ;;
-        26)
-            bash "$PROJECT_DIR/scripts/migracao/trocar_ip_servidor.sh"
-            echo ""
-            read -p "Pressione ENTER para voltar ao menu..."
-            ;;
-        27)
-            bash "$PROJECT_DIR/scripts/manutencao/liberar_ip_firewall.sh"
-            echo ""
-            read -p "Pressione ENTER para voltar ao menu..."
-            ;;
-        28)
             bash "$PROJECT_DIR/scripts/manutencao/configurar_horario_brasil.sh"
             echo ""
             read -p "Pressione ENTER para voltar ao menu..."

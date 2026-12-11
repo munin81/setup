@@ -340,15 +340,15 @@ if declare -f verificar_compatibilidade_mb8 >/dev/null 2>&1; then
     verificar_compatibilidade_mb8 --audit
     if [ "${MB8_ARCH_STATUS:-0}" -eq 0 ]; then
         check_result "PASS" \
-            "Arquitetura MagnusBilling 8 compatível com o Baseline Homologado (${MB8_HOMOLOGATED_SHORT:-d901491})" \
+            "Arquitetura MagnusBilling 8 compatível com o Baseline Homologado (${MB8_HOMOLOGATED_SHORT:-7722ae4})" \
             "Os pilares estruturais (AsteriskAccess.php, UpdateMysqlCommand.php, install.sh) permanecem compatíveis."
     elif [ "${MB8_ARCH_STATUS:-0}" -eq 1 ]; then
         check_result "WARN" \
-            "Novos commits secundários detectados no repositório oficial após o baseline ${MB8_HOMOLOGATED_SHORT:-d901491}" \
+            "Novos commits secundários detectados no repositório oficial após o baseline ${MB8_HOMOLOGATED_SHORT:-7722ae4}" \
             "Os arquivos estruturais principais não mudaram, mas há atualizações em controllers/models."
     else
         check_result "WARN" \
-            "Mudança em arquivos estruturais do MagnusBilling 8 detectada após o baseline ${MB8_HOMOLOGATED_SHORT:-d901491}" \
+            "Mudança em arquivos estruturais do MagnusBilling 8 detectada após o baseline ${MB8_HOMOLOGATED_SHORT:-7722ae4}" \
             "O repositório oficial alterou componentes centrais (PJSIP/Instalador/Migrations)." \
             "Homologue as mudanças em ambiente de testes antes de rodar scripts em produção."
     fi

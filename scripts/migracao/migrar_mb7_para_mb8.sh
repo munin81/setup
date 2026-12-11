@@ -268,7 +268,7 @@ while true; do
       6) warn "Causa (código 6): Chave SSH do host recusada/desconhecida." ;;
     esac
     echo -e "  Se o erro for timeout/firewall, autorize o IP deste servidor MB8 (${NEGRITO}${MEU_IP_LOCAL:-<IP_MB8>}${NC}) lá no MB7 (${NEGRITO}$ORIGEM_IP${NC}):"
-    echo -e "    • ${AZUL}Pelo menu Magnus Utils no MB7:${NC} Escolha a ${NEGRITO}Opção 4${NC} (ou ${NEGRITO}27${NC}) — Liberar IP no Firewall"
+    echo -e "    • ${AZUL}Pelo menu Magnus Utils no MB7:${NC} Escolha a ${NEGRITO}Opção 4${NC} — Liberar IP no Firewall"
     echo -e "    • ${AZUL}Ou cole este comando direto no terminal do MB7:${NC}"
     echo -e "      ${VERDE}firewall-cmd --zone=public --add-rich-rule='rule family=\"ipv4\" source address=\"${MEU_IP_LOCAL}\" port port=\"${ORIGEM_PORT}\" protocol=\"tcp\" accept' --permanent && firewall-cmd --reload 2>/dev/null; iptables -I INPUT -s ${MEU_IP_LOCAL} -p tcp --dport ${ORIGEM_PORT} -j ACCEPT 2>/dev/null${NC}"
     echo ""

@@ -7,7 +7,7 @@
 #
 # Pré-requisitos:
 #   - Rodar como root (para salvar o CSV em /root e ler credenciais)
-#   - Magnus 7.x + MariaDB acessível
+#   - MagnusBilling 8.x + MariaDB acessível
 #
 # Uso: bash gerar_csv_cdr.sh
 #

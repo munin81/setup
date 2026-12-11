@@ -6,7 +6,7 @@
 # Autor: Comunidade MagnusBilling
 #
 # Pré-requisitos:
-#   - Magnus 7.x + MariaDB 10.x acessível em localhost
+#   - MagnusBilling 8.x + MariaDB acessível em localhost
 #   - Acesso root ou usuário com permissão de leitura em
 #     /etc/asterisk/res_config_mysql.conf
 #   - Asterisk acessível via CLI (para validação opcional do peer)

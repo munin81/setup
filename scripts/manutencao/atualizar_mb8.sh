@@ -1,10 +1,11 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — atualizar_mb8.sh
-# Versão: 1.0 (25 de outubro de 2026)
-# Função: Atualizar com segurança o MagnusBilling 8 para a versão mais recente
-#         do repositório oficial, com backup pré-update automático, migração
-#         de schema MySQL (UpdateMysql) e correção mandatória de permissões.
+# Versão: 2.0 (11 de dezembro de 2026)
+# Função: Atualizar com segurança o MagnusBilling 8 usando o pacote oficial
+#         compilado (MagnusBilling8-current.tar.gz / protected/commands/update.sh),
+#         com backup pré-update automático, migração de schema (UpdateMysql),
+#         blindagens pós-update (Bug 2, 8, 9, 10) e Smoke Test obrigatório.
 # Autor: Comunidade MagnusBilling
 #
 # Pré-requisitos:
@@ -14,12 +15,15 @@
 #
 # Uso: bash atualizar_mb8.sh
 #
-# Idempotência: SIM (pode ser executado novamente se já estiver na versão mais recente)
-# Modifica estado: SIM (código-fonte, schema de banco e permissões)
+# Idempotência: SIM
+# Modifica estado: SIM (código-fonte, schema de banco, permissões e serviços)
 # Requer janela de manutenção: SIM (declarada obrigatoriamente)
 # =====================================================================
 
 set -o pipefail
+
+# Garante /usr/sbin e /sbin no PATH (evita falhas ao entrar via 'su' sem '-')
+export PATH="/usr/local/sbin:/usr/sbin:/sbin:${PATH:-/usr/local/bin:/usr/bin:/bin}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMMON_LIB="$SCRIPT_DIR/../lib/common.sh"
@@ -43,63 +47,84 @@ fi
 [ "$EUID" -ne 0 ] && erro "Este script deve ser executado como root."
 
 MB_DIR="/var/www/html/mbilling"
-[ ! -d "$MB_DIR" ] && erro "Diretório $MB_DIR não encontrado. O MagnusBilling está instalado?"
+[ ! -d "$MB_DIR" ] && erro "Diretório $MB_DIR não encontrado. O MagnusBilling 8 está instalado?"
+
+PACKAGE_URL="https://magnusbilling.org/download/MagnusBilling8-current.tar.gz"
+STATE_DIR="/var/lib/magnus-utils"
+STATE_FILE="$STATE_DIR/mb8-last-package.env"
+
+# Helper MariaDB sem expor senha em ps aux (unix_socket ou /root/passwordMysql.log)
+DB_PWD=""
+if mysql -u root -e "SELECT 1;" >/dev/null 2>&1; then
+    mysql_root() { mysql -u root "$@"; }
+    mysqldump_root() { mysqldump -u root "$@"; }
+elif [ -f "/root/passwordMysql.log" ]; then
+    DB_PWD=$(cat /root/passwordMysql.log 2>/dev/null | tr -d '[:space:]')
+    mysql_root() { MYSQL_PWD="$DB_PWD" mysql -u root "$@"; }
+    mysqldump_root() { MYSQL_PWD="$DB_PWD" mysqldump -u root "$@"; }
+else
+    mysql_root() { mysql -u root "$@"; }
+    mysqldump_root() { mysqldump -u root "$@"; }
+fi
 
 clear
 titulo "ATUALIZAÇÃO SEGURA DO MAGNUSBILLING 8"
 
 echo ""
-info "Este utilitário realiza a atualização do MagnusBilling 8 para a versão oficial mais recente:"
-info "  1. Checagem de atualizações disponíveis no repositório GitHub"
-info "  2. Backup automático preventivo do banco de dados e arquivos Asterisk"
-info "  3. Atualização de código e execução de migrações (UpdateMysql)"
-info "  4. Correção mandatória de permissões (Asterisk 20, Apache e chaves SSL)"
-info "  5. Recarregamento seguro de serviços"
+info "Este utilitário realiza a atualização oficial do MagnusBilling 8:"
+info "  1. Checagem da versão atual do banco e do pacote oficial MagnusBilling8-current.tar.gz"
+info "  2. Backup automático preventivo do banco de dados e de /etc/asterisk"
+info "  3. Execução do atualizador oficial (protected/commands/update.sh + UpdateMysql + Sentinel)"
+info "  4. Blindagens pós-update (extensions_magnus.conf, timezone PHP, from_user PJSIP e chmod 664)"
+info "  5. Recarregamento de serviços e Smoke Test obrigatório"
 echo ""
 
 # ---------------------------------------------------------------------
-# 1. Identificar Versão Local vs Repositório Oficial
+# 1. Identificar Versão Local vs Pacote Oficial
 # ---------------------------------------------------------------------
-titulo "1. Checagem de Versão e Atualizações"
+titulo "1. Checagem de Versão e Pacote Oficial"
 
-if [ ! -d "$MB_DIR/.git" ]; then
-    warn "O diretório $MB_DIR não é um repositório git gerenciado diretamente."
-    info "Tentando inicializar rastreamento oficial do branch source..."
-    cd "$MB_DIR" || exit 1
-    git init >/dev/null 2>&1
-    git remote add origin https://github.com/magnussolution/magnusbilling.git >/dev/null 2>&1 || true
+VERSAO_ANTES=$(mysql_root -N mbilling -e "SELECT config_value FROM pkg_configuration WHERE config_key = 'version' LIMIT 1;" 2>/dev/null || echo "desconhecida")
+info "Versão atual no banco (pkg_configuration): ${NEGRITO}$VERSAO_ANTES${NC}"
+
+# Consulta metadados do pacote oficial (Last-Modified / ETag)
+REMOTE_LAST_MOD=""
+REMOTE_ETAG=""
+if command -v curl >/dev/null 2>&1; then
+    info "Consultando pacote oficial em $PACKAGE_URL..."
+    HEADERS_OUT=$(curl -sSI --max-time 8 "$PACKAGE_URL" 2>/dev/null || true)
+    REMOTE_LAST_MOD=$(echo "$HEADERS_OUT" | grep -i '^last-modified:' | head -1 | cut -d':' -f2- | tr -d '\r' | sed 's/^ *//')
+    REMOTE_ETAG=$(echo "$HEADERS_OUT" | grep -i '^etag:' | head -1 | cut -d':' -f2- | tr -d '\r"' | sed 's/^ *//')
+
+    if [ -n "$REMOTE_LAST_MOD" ]; then
+        ok "Pacote oficial disponível (publicado em: ${NEGRITO}$REMOTE_LAST_MOD${NC})."
+    else
+        warn "Não foi possível ler o cabeçalho HTTP do pacote oficial no momento."
+    fi
+
+    # Consulta último commit no GitHub oficial apenas para exibição informativa
+    GH_JSON=$(curl -sSL --max-time 6 "https://api.github.com/repos/${MB8_UPSTREAM_REPO:-magnussolution/magnusbilling}/commits/${MB8_UPSTREAM_BRANCH:-source}" 2>/dev/null || true)
+    GH_SHA=$(echo "$GH_JSON" | grep -m1 '"sha":' | sed -E 's/.*"sha": *"([0-9a-f]{7}).*/\1/')
+    GH_DATE=$(echo "$GH_JSON" | grep -m1 '"date":' | sed -E 's/.*"date": *"([^"]+)".*/\1/')
+    if [ -n "$GH_SHA" ]; then
+        info "Último commit upstream (GitHub): ${NEGRITO}${GH_SHA}${NC} (${GH_DATE:-data indisponível})"
+    fi
 fi
 
-cd "$MB_DIR" || exit 1
-
-BRANCH_ATUAL=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "source")
-[ "$BRANCH_ATUAL" = "HEAD" ] && BRANCH_ATUAL="source"
-
-COMMIT_LOCAL=$(git log -1 --format="%h (%cd)" --date=short 2>/dev/null || echo "desconhecido")
-info "Versão local ativa: ${NEGRITO}$COMMIT_LOCAL${NC} (branch: $BRANCH_ATUAL)"
-
-info "Consultando repositório oficial no GitHub..."
-if git fetch origin "$BRANCH_ATUAL" >/dev/null 2>&1; then
-    COMMIT_REMOTO=$(git log -1 --format="%h (%cd)" --date=short "origin/$BRANCH_ATUAL" 2>/dev/null || echo "desconhecido")
-    COMMITS_BEHIND=$(git rev-list --count HEAD.."origin/$BRANCH_ATUAL" 2>/dev/null || echo "0")
-
-    if [ "$COMMITS_BEHIND" -eq 0 ]; then
-        ok "O seu MagnusBilling 8 já está atualizado no commit mais recente ($COMMIT_LOCAL)!"
+# Compara com último pacote aplicado por este utilitário (se houver)
+if [ -f "$STATE_FILE" ] && [ -n "$REMOTE_ETAG" ]; then
+    # shellcheck disable=SC1090
+    source "$STATE_FILE" 2>/dev/null || true
+    if [ "${LAST_APPLIED_ETAG:-}" = "$REMOTE_ETAG" ]; then
+        ok "O pacote oficial mais recente (ETag $REMOTE_ETAG) já foi aplicado neste servidor em ${LAST_APPLIED_DATE:-data anterior}."
         echo ""
-        read -p "  Deseja forçar a re-execução do update (reaplicar migrations do banco e corrigir permissões)? [s/N]: " FORCAR_UP
+        read -p "  Deseja reaplicar a atualização mesmo assim? [s/N]: " FORCAR_UP
         if [[ ! "$FORCAR_UP" =~ ^[Ss]$ ]]; then
             echo ""
             info "Nenhuma ação necessária. Saindo sem alterações."
             exit 0
         fi
-    else
-        warn "Existem ${NEGRITO}$COMMITS_BEHIND atualização(ões) pendente(s)${NC} no repositório oficial:"
-        echo ""
-        git log HEAD.."origin/$BRANCH_ATUAL" --oneline -5 | sed 's/^/    • /'
-        echo ""
     fi
-else
-    warn "Não foi possível conectar ao GitHub no momento. Tentará aplicar o update localmente."
 fi
 
 # Verifica se os novos commits alteraram arquivos estruturais da arquitetura do MB8
@@ -112,8 +137,8 @@ fi
 # ---------------------------------------------------------------------
 echo ""
 titulo "2. Declaração de Janela de Manutenção"
-warn "ATENÇÃO: A atualização aplica alterações no código, migrações no banco de dados"
-warn "e reinicia os serviços do Asterisk e do servidor web Apache."
+warn "ATENÇÃO: A atualização baixa o pacote oficial MagnusBilling8-current.tar.gz,"
+warn "aplica migrações no banco de dados e reinicia os serviços Apache e Asterisk."
 echo ""
 confirma "Você confirma que está em JANELA DE MANUTENÇÃO declarada para atualizar agora?"
 
@@ -129,64 +154,80 @@ chmod 700 "$BKP_DIR"
 
 info "Diretório de backup: $BKP_DIR"
 
-# 1. Backup do Banco de Dados MariaDB
-DB_PWD=$(cat /root/passwordMysql.log 2>/dev/null | tr -d '[:space:]')
 DUMP_FILE="$BKP_DIR/mbilling_backup_$DATA_BKP.sql"
-
 info "Exportando backup completo da base 'mbilling'..."
-if [ -n "$DB_PWD" ]; then
-    MYSQL_PWD="$DB_PWD" mysqldump -u root --single-transaction --routines --triggers --events mbilling > "$DUMP_FILE" 2>/dev/null || true
-else
-    mysqldump -u root --single-transaction --routines --triggers --events mbilling > "$DUMP_FILE" 2>/dev/null || true
-fi
+mysqldump_root --single-transaction --routines --triggers --events mbilling > "$DUMP_FILE" 2>/dev/null || true
 
 if [ -s "$DUMP_FILE" ]; then
     TAM_BKP=$(du -sh "$DUMP_FILE" | awk '{print $1}')
     ok "Banco de dados exportado com sucesso ($TAM_BKP)."
 else
-    warn "Não foi possível gerar dump do banco via mysqldump. Prosseguindo com cautela."
+    warn "Não foi possível gerar dump do banco via mysqldump. Verifique acesso ao MariaDB antes de prosseguir."
+    confirma "Deseja continuar SEM o dump automático do banco?"
 fi
 
-# 2. Backup das Configurações do Asterisk
 info "Copiando configurações do Asterisk (/etc/asterisk)..."
 cp -rp /etc/asterisk "$BKP_DIR/asterisk_configs" 2>/dev/null || true
 ok "Configurações do Asterisk preservadas em $BKP_DIR/asterisk_configs."
 
 # ---------------------------------------------------------------------
-# 4. Aplicação da Atualização
+# 4. Aplicação da Atualização Oficial (MagnusBilling8-current.tar.gz)
 # ---------------------------------------------------------------------
-titulo "4. Atualizando Código-Fonte e Migrações"
+titulo "4. Aplicando Atualização Oficial do MagnusBilling 8"
 
-cd "$MB_DIR" || exit 1
+cd "$MB_DIR" || erro "Falha ao acessar $MB_DIR."
 
-# Preserva eventuais arquivos temporários
-git stash >/dev/null 2>&1 || true
-
-info "Baixando atualizações do GitHub (git pull origin $BRANCH_ATUAL)..."
-git pull origin "$BRANCH_ATUAL" 2>&1 | sed 's/^/    /'
-
-# Executa update.sh oficial se existir
-if [ -f "$MB_DIR/protected/commands/update.sh" ]; then
-    info "Executando script oficial de update do MagnusBilling..."
-    bash "$MB_DIR/protected/commands/update.sh" 2>&1 | grep -v "WWW.MAGNUSBILLING.COM" | sed 's/^/    /' || true
+UPDATE_SH="$MB_DIR/protected/commands/update.sh"
+if [ ! -f "$UPDATE_SH" ]; then
+    warn "Script oficial $UPDATE_SH não encontrado — baixando do repositório oficial..."
+    mkdir -p "$MB_DIR/protected/commands"
+    wget -qO "$UPDATE_SH" "https://raw.githubusercontent.com/magnussolution/magnusbilling/source/protected/commands/update.sh" \
+        || erro "Falha ao baixar update.sh oficial."
 fi
 
-# Executa migrações de banco de dados (UpdateMysql)
-info "Executando migrações de banco de dados (UpdateMysql)..."
+# Bug 3: garantir permissão de execução no update.sh
+chmod +x "$UPDATE_SH"
+
+# Remove eventual .git vazio/incompleto criado por versões antigas do script para não confundir auditorias
+if [ -d "$MB_DIR/.git" ] && ! git -C "$MB_DIR" rev-parse --verify HEAD >/dev/null 2>&1; then
+    warn "Removendo diretório .git vazio (sem HEAD) de instalação tarball anterior..."
+    rm -rf "$MB_DIR/.git"
+fi
+
+info "Executando atualizador oficial ($UPDATE_SH)..."
+echo ""
+if bash "$UPDATE_SH"; then
+    ok "Atualizador oficial do MagnusBilling 8 concluído com sucesso."
+else
+    erro "O script oficial $UPDATE_SH retornou erro! Verifique as mensagens acima. Backup preservado em: $BKP_DIR"
+fi
+
+# Reexecução idempotente de segurança do UpdateMysql (caso updateCommand.sh não tenha rodado)
+info "Validando migrações de banco de dados (UpdateMysql)..."
 if [ -f "$MB_DIR/cron.php" ]; then
-    php "$MB_DIR/cron.php" UpdateMysql 2>&1 | sed 's/^/    /' || true
-elif [ -f "$MB_DIR/protected/commands/UpdateMysqlCommand.php" ]; then
-    php "$MB_DIR/protected/yiic.php" updatemysql 2>&1 | sed 's/^/    /' || true
+    php "$MB_DIR/cron.php" UpdateMysql 2>&1 | sed 's/^/    /' || erro "Falha na migração UpdateMysql! Backup preservado em: $BKP_DIR"
 fi
 
-ok "Código e banco de dados atualizados."
+VERSAO_DEPOIS=$(mysql_root -N mbilling -e "SELECT config_value FROM pkg_configuration WHERE config_key = 'version' LIMIT 1;" 2>/dev/null || echo "desconhecida")
+ok "Versão do banco de dados: ${VERSAO_ANTES} ➔ ${NEGRITO}${VERSAO_DEPOIS}${NC}"
+
+# Registra metadados do pacote aplicado
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+cat << EOF_STATE > "$STATE_FILE"
+LAST_APPLIED_ETAG="$REMOTE_ETAG"
+LAST_APPLIED_LAST_MOD="$REMOTE_LAST_MOD"
+LAST_APPLIED_DATE="$(date '+%Y-%m-%d %H:%M:%S')"
+LAST_APPLIED_DB_VERSION="$VERSAO_DEPOIS"
+EOF_STATE
+chmod 600 "$STATE_FILE"
 
 # ---------------------------------------------------------------------
 # 5. Auto-Healing Dialplan, Blindagem PJSIP (from_user) e Permissões
 # ---------------------------------------------------------------------
 titulo "5. Auto-Healing do Dialplan, Blindagem PJSIP e Permissões"
 
-# Regra 1: Validação de integridade e Auto-Healing de /etc/asterisk/extensions_magnus.conf
+# Regra 1: Validação de integridade e Auto-Healing de /etc/asterisk/extensions_magnus.conf (Bug 8)
 garantir_extensions_magnus() {
     local EXT_MAGNUS="/etc/asterisk/extensions_magnus.conf"
     local EXT_MAIN="/etc/asterisk/extensions.conf"
@@ -228,7 +269,7 @@ EOF_EXT_MAGNUS
 
 garantir_extensions_magnus
 
-# Garante alinhamento do date.timezone em /etc/php/*/mods-available/magnusbilling.ini com o fuso do Linux
+# Bug 10: Garante alinhamento do date.timezone em /etc/php/*/mods-available/magnusbilling.ini com o fuso do Linux
 SYS_TZ=$(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null || echo "")
 if [ -n "$SYS_TZ" ] && [[ "$SYS_TZ" != "UTC" && "$SYS_TZ" != "Etc/UTC" ]]; then
     for PHP_INI in /etc/php/*/mods-available/*.ini /etc/php/*/*/conf.d/*.ini /etc/php/*/apache2/php.ini /etc/php/*/cli/php.ini /etc/php/*/fpm/php.ini; do
@@ -240,16 +281,12 @@ if [ -n "$SYS_TZ" ] && [[ "$SYS_TZ" != "UTC" && "$SYS_TZ" != "Etc/UTC" ]]; then
     ok "Fuso horário do PHP (magnusbilling.ini e php.ini) sincronizado com o sistema ($SYS_TZ)."
 fi
 
-# Regra 2.1: Sanitização de fromuser em contas dinâmicas no banco (preservando callerid)
+# Bug 9.1: Sanitização de fromuser em contas dinâmicas no banco (preservando callerid)
 info "Sanitizando coluna 'fromuser' em contas SIP dinâmicas no banco de dados..."
-if [ -n "$DB_PWD" ]; then
-    MYSQL_PWD="$DB_PWD" mysql -u root mbilling -e "UPDATE pkg_sip SET fromuser = '' WHERE host = 'dynamic' AND fromuser != '';" 2>/dev/null || true
-else
-    mysql -u root mbilling -e "UPDATE pkg_sip SET fromuser = '' WHERE host = 'dynamic' AND fromuser != '';" 2>/dev/null || true
-fi
+mysql_root mbilling -e "UPDATE pkg_sip SET fromuser = '' WHERE host = 'dynamic' AND fromuser != '';" 2>/dev/null || true
 ok "Coluna 'fromuser' limpa em contas dinâmicas (callerid de saída preservado)."
 
-# Regra 2.2: Blindagem no gerador PJSIP (AsteriskAccess.php) pós git-pull
+# Bug 9.2: Blindagem no gerador PJSIP (AsteriskAccess.php) pós-update
 AST_ACCESS_PHP="$MB_DIR/protected/components/AsteriskAccess.php"
 if [ -f "$AST_ACCESS_PHP" ]; then
     info "Blindando gerador PJSIP ($AST_ACCESS_PHP) contra from_user em contas dinâmicas..."
@@ -266,25 +303,23 @@ if [ -f "$AST_ACCESS_PHP" ]; then
     ok "Gerador AsteriskAccess.php blindado (from_user restrito apenas a peers com IP fixo)."
 fi
 
-# Regra 2.3: Limpeza defensiva de from_user= em pjsip_magnus_user.conf
+# Bug 9.3: Limpeza defensiva de from_user= em pjsip_magnus_user.conf
 if [ -f "/etc/asterisk/pjsip_magnus_user.conf" ] && grep -q "^from_user=" /etc/asterisk/pjsip_magnus_user.conf 2>/dev/null; then
     sed -i '/^from_user=/d' /etc/asterisk/pjsip_magnus_user.conf 2>/dev/null || true
     ok "Diretivas 'from_user=' residuais removidas de /etc/asterisk/pjsip_magnus_user.conf."
 fi
 
-info "Garantindo permissões no diretório web ($MB_DIR)..."
-chown -R www-data:www-data "$MB_DIR" 2>/dev/null || true
-chmod -R 755 "$MB_DIR" 2>/dev/null || true
-
-# Pastas de escrita para relatórios e uploads
-[ -d "$MB_DIR/resources/reports" ] && chmod -R 777 "$MB_DIR/resources/reports" 2>/dev/null || true
-[ -d "$MB_DIR/assets" ] && chmod -R 777 "$MB_DIR/assets" 2>/dev/null || true
-
-# Correção crítica de permissões Asterisk (Bug 2 de produção)
+# Correção crítica de permissões Asterisk (Bug 2) preservando donos definidos pelo updateCommand.sh oficial
 info "Ajustando permissões de regeneração em /etc/asterisk/*_magnus*.conf (664)..."
 usermod -aG asterisk www-data 2>/dev/null || true
 chmod 664 /etc/asterisk/*_magnus*.conf 2>/dev/null || true
 chown asterisk:asterisk /etc/asterisk/*_magnus*.conf 2>/dev/null || true
+
+# Garante que resources/asterisk permanece acessível ao usuário asterisk (AGI)
+if [ -d "$MB_DIR/resources/asterisk" ]; then
+    chown -R asterisk:asterisk "$MB_DIR/resources/asterisk" 2>/dev/null || true
+    chmod 550 "$MB_DIR/resources/asterisk/mbilling.php" 2>/dev/null || true
+fi
 
 # Permissões das chaves SSL do WebRTC
 if [ -d "/etc/asterisk/keys" ]; then
@@ -293,10 +328,10 @@ if [ -d "/etc/asterisk/keys" ]; then
     chmod 0640 /etc/asterisk/keys/* 2>/dev/null || true
 fi
 
-ok "Permissões de segurança aplicadas."
+ok "Permissões de segurança aplicadas (respeitando padrão oficial MB8 + chmod 664 nos *_magnus*.conf)."
 
 # ---------------------------------------------------------------------
-# 6. Recarregamento e Smoke Test Obrigatório (Regra 3)
+# 6. Recarregamento e Smoke Test Obrigatório
 # ---------------------------------------------------------------------
 titulo "6. Recarregando Serviços e Executando Smoke Test"
 
@@ -324,17 +359,17 @@ if command -v asterisk >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------------
-# 6. Conclusão
+# 7. Conclusão
 # ---------------------------------------------------------------------
-NOVO_COMMIT=$(git log -1 --format="%h (%cd)" --date=short 2>/dev/null || echo "atual")
-
 echo ""
 titulo "ATUALIZAÇÃO DO MAGNUSBILLING 8 CONCLUÍDA"
 echo ""
 echo -e "  ${VERDE}${NEGRITO}✓ Sistema atualizado com sucesso!${NC}"
-echo "  • Nova versão ativa: $NOVO_COMMIT"
+echo "  • Versão do banco:   $VERSAO_ANTES ➔ $VERSAO_DEPOIS"
+[ -n "$REMOTE_LAST_MOD" ] && echo "  • Pacote oficial:    $REMOTE_LAST_MOD"
 echo "  • Backup pré-update: $BKP_DIR"
-echo "  • Banco de dados:    Migrações aplicadas (UpdateMysql)"
-echo "  • Permissões:        Asterisk 20 (664) e Apache (www-data) corrigidos"
+echo "  • Permissões:        Asterisk 20 (664) e AGI (asterisk:asterisk) validados"
+echo ""
+warn "Dica: faça Logout e Login no painel web para atualizar o número da versão exibido em 'Sobre' (cache de sessão PHP)."
 echo ""
 exit 0

@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — verificar_seguranca_magnus.sh
-# Versão: 2.1 (12 de dezembro de 2026)
+# Versão: 2.2 (12 de dezembro de 2026)
 # Função: Auditoria completa de segurança defensiva do MagnusBilling:
 #         - Valida se o SSH NÃO está na porta padrão 22
 #         - Valida se o SSH NÃO está aberto para qualquer IP
@@ -297,9 +297,74 @@ else
 fi
 
 # ---------------------------------------------------------------------
-# 6. Checagem de Exposição do MySQL / MariaDB (Porta 3306)
+# 6. Checagem de WebRTC / WebPhone (Asterisk 20 WSS :8089)
 # ---------------------------------------------------------------------
-titulo "6. Proteção do Banco de Dados (MariaDB/MySQL)"
+titulo "6. Suporte a WebRTC / WebPhone (Asterisk 20 WSS :8089)"
+
+WSS_HTTP_OK=0
+WSS_TRANSPORT_OK=0
+WSS_KEYS_OK=0
+WSS_FW_OK=0
+WSS_PENDENCIAS=""
+
+if command -v asterisk >/dev/null 2>&1; then
+    HTTP_AST_STATUS=$(asterisk -rx "http show status" 2>/dev/null || true)
+    if echo "$HTTP_AST_STATUS" | grep -qiE "HTTPS Server Enabled and Bound to.*:8089"; then
+        WSS_HTTP_OK=1
+    elif ss -tulpn 2>/dev/null | grep -qE ":8089\s"; then
+        WSS_HTTP_OK=1
+    else
+        WSS_PENDENCIAS="${WSS_PENDENCIAS}HTTPS :8089 inativo no Asterisk; "
+    fi
+
+    if asterisk -rx "pjsip show transports" 2>/dev/null | grep -qi "transport-wss" || grep -q "\[transport-wss\]" /etc/asterisk/pjsip.conf 2>/dev/null; then
+        WSS_TRANSPORT_OK=1
+    else
+        WSS_PENDENCIAS="${WSS_PENDENCIAS}[transport-wss] ausente no PJSIP; "
+    fi
+else
+    WSS_PENDENCIAS="${WSS_PENDENCIAS}Asterisk não encontrado; "
+fi
+
+if [ -s /etc/asterisk/keys/asterisk.pem ] && [ -s /etc/asterisk/keys/asterisk.key ]; then
+    WSS_KEYS_OK=1
+else
+    WSS_PENDENCIAS="${WSS_PENDENCIAS}certificados ausentes em /etc/asterisk/keys/; "
+fi
+
+if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active firewalld >/dev/null 2>&1; then
+    if firewall-cmd --zone=public --list-ports 2>/dev/null | grep -qw "8089/tcp"; then
+        WSS_FW_OK=1
+    else
+        WSS_PENDENCIAS="${WSS_PENDENCIAS}porta 8089/tcp fechada no firewalld; "
+    fi
+elif command -v iptables >/dev/null 2>&1; then
+    if iptables -S INPUT 2>/dev/null | grep -qE -- "--dport 8089.*ACCEPT"; then
+        WSS_FW_OK=1
+    else
+        WSS_PENDENCIAS="${WSS_PENDENCIAS}porta 8089/tcp não liberada no iptables; "
+    fi
+else
+    WSS_FW_OK=1
+fi
+
+WSS_PENDENCIAS=$(echo "$WSS_PENDENCIAS" | sed 's/; $//')
+
+if [ "$WSS_HTTP_OK" -eq 1 ] && [ "$WSS_TRANSPORT_OK" -eq 1 ] && [ "$WSS_KEYS_OK" -eq 1 ] && [ "$WSS_FW_OK" -eq 1 ]; then
+    check_result "PASS" \
+        "WebRTC / WSS ativo e pronto na porta 8089 (Asterisk 20 + PJSIP)" \
+        "HTTPS :8089 escutando | [transport-wss] ativo | Certificados TLS em /etc/asterisk/keys/ | Porta 8089/tcp liberada."
+else
+    check_result "WARN" \
+        "WebRTC / WSS (:8089) incompleto ou inativo no Asterisk 20" \
+        "Pendência(s): ${WSS_PENDENCIAS:-configuração incompleta}." \
+        "Execute a Opção 13 do menu (Ativar WebRTC/WSS :8089) — ou Opção 4 se ainda não tiver SSL."
+fi
+
+# ---------------------------------------------------------------------
+# 7. Checagem de Exposição do MySQL / MariaDB (Porta 3306)
+# ---------------------------------------------------------------------
+titulo "7. Proteção do Banco de Dados (MariaDB/MySQL)"
 
 MYSQL_PUBLICO=0
 if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active firewalld >/dev/null 2>&1; then
@@ -319,9 +384,9 @@ else
 fi
 
 # ---------------------------------------------------------------------
-# 7. Checagem de Serviços de Defesa Ativa (Fail2ban)
+# 8. Checagem de Serviços de Defesa Ativa (Fail2ban)
 # ---------------------------------------------------------------------
-titulo "7. Defesa Ativa contra Ataques de Força Bruta (Fail2ban)"
+titulo "8. Defesa Ativa contra Ataques de Força Bruta (Fail2ban)"
 
 if command -v fail2ban-client >/dev/null 2>&1 && systemctl is-active fail2ban >/dev/null 2>&1; then
     JAILS_ATIVAS=$(fail2ban-client status 2>/dev/null | grep "Jail list:" | cut -d: -f2 | xargs)
@@ -336,9 +401,9 @@ else
 fi
 
 # ---------------------------------------------------------------------
-# 8. Checagem AO VIVO de Versão, Patches e Arquitetura do MagnusBilling 8
+# 9. Checagem AO VIVO de Versão, Patches e Arquitetura do MagnusBilling 8
 # ---------------------------------------------------------------------
-titulo "8. Versão (Ao Vivo), Patches e Compatibilidade de Arquitetura"
+titulo "9. Versão (Ao Vivo), Patches e Compatibilidade de Arquitetura"
 
 UPDATE_PENDENTE=0
 
@@ -405,7 +470,7 @@ if declare -f verificar_compatibilidade_mb8 >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------------
-# 9. Veredito Final
+# 10. Veredito Final
 # ---------------------------------------------------------------------
 titulo "RELATÓRIO FINAL DE SEGURANÇA"
 

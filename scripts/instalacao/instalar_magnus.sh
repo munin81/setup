@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — instalar_magnus.sh
-# Versão: 3.0 (09 de dezembro de 2026)
+# Versão: 3.1 (12 de dezembro de 2026)
 # Função: Baixar e executar o script de instalação oficial do MagnusBilling 8
 #         (Asterisk 20 + PJSIP). Suporte ao MagnusBilling 7 descontinuado.
 # Autor: Comunidade MagnusBilling
@@ -99,6 +99,27 @@ warn "ATENÇÃO: A instalação do $TITULO_VERSAO substitui serviços de rede e 
 warn "Execute EXCLUSIVAMENTE em um servidor limpo recém-formatado."
 confirma "Deseja prosseguir com o download e execução do instalador oficial?"
 
+# Pré-tratamento APT: desativa repositórios cdrom:// deixados por instalação via ISO DVD (Debian 11/12/13)
+CDROM_REMOVIDO=0
+for APT_SRC in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+  [ -f "$APT_SRC" ] || continue
+  if grep -qE "^[[:space:]]*deb(-src)?[[:space:]]+cdrom:" "$APT_SRC" 2>/dev/null; then
+    cp -p "$APT_SRC" "${APT_SRC}.bak.cdrom" 2>/dev/null || true
+    sed -i -E 's|^([[:space:]]*deb(-src)?[[:space:]]+cdrom:)|# \1|' "$APT_SRC"
+    CDROM_REMOVIDO=1
+  fi
+done
+for APT_DEB822 in /etc/apt/sources.list.d/*.sources; do
+  [ -f "$APT_DEB822" ] || continue
+  if grep -qiE "^URIs:.*cdrom:" "$APT_DEB822" 2>/dev/null; then
+    mv "$APT_DEB822" "${APT_DEB822}.disabled.cdrom"
+    CDROM_REMOVIDO=1
+  fi
+done
+if [ "$CDROM_REMOVIDO" -eq 1 ]; then
+  ok "Repositório 'cdrom://' desativado automaticamente no APT (evita falha no apt-get update em servidores instalados via ISO)."
+fi
+
 info "Acessando diretório /usr/src/..."
 cd /usr/src/ || erro "Falha ao acessar /usr/src/"
 
@@ -114,7 +135,9 @@ chmod +x install.sh
 
 info "Iniciando instalação oficial do $TITULO_VERSAO..."
 echo ""
-./install.sh
-
-ok "Processo do instalador finalizado."
+if ./install.sh; then
+  ok "Processo do instalador finalizado com sucesso."
+else
+  erro "O instalador oficial retornou erro (código $?). Verifique as mensagens acima."
+fi
 exit 0

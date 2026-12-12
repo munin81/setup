@@ -37,10 +37,10 @@ bash <(curl -sSL https://raw.githubusercontent.com/munin81/setup/main/setup.sh)
 | Etapa | Onde fazer | Opção no menu | O que acontece |
 | :---: | :--- | :---: | :--- |
 | **1** | **MB8 (Novo)** | `1` → `2` | Instala o MagnusBilling 8 limpo e garante o fuso horário do Brasil. |
-| **2** | **MB7 (Antigo)** | `10` | Libera o IP temporário do servidor novo no firewall para permitir a cópia via SSH. |
-| **3** | **MB8 (Novo)** | `7` | Copia banco e áudios, converte para PJSIP e **já salva a foto dos ramais SIP online no antigo**. |
-| **4** | **MB8 (Novo)** | Painel Web | Valida login, troncos PJSIP e DIDs no IP temporário *(e configura SSH `3`, SSL `4`, Web `5`, Auditoria `6` e WebRTC `13` se usar)*. |
-| **5** | **MB8 (Novo)** | `9` | Inicia a **Troca de IP segura**: atualiza a foto dos ramais **com o antigo ainda ligado**, configura o **relógio de 10 min**, pede para **desligar o MB7 antigo** e aplica o IP de produção. |
+| **2** | **MB7 (Antigo)** | `11` | Libera o IP temporário do servidor novo no firewall para permitir a cópia via SSH. |
+| **3** | **MB8 (Novo)** | `8` | Copia banco e áudios, converte para PJSIP e **já salva a foto dos ramais SIP online no antigo**. |
+| **4** | **MB8 (Novo)** | Painel Web | Valida login, troncos PJSIP e DIDs no IP temporário *(e configura SSH `3`, SSL + WSS `4`, URL limpa `5`, Web `6` e Auditoria `7`)*. |
+| **5** | **MB8 (Novo)** | `10` | Inicia a **Troca de IP segura**: atualiza a foto dos ramais **com o antigo ainda ligado**, configura o **relógio de 10 min**, pede para **desligar o MB7 antigo** e aplica o IP de produção. |
 | **6** | **MB8 (Novo IP)** | `confirmar-cutover` | Reconecte via SSH no IP de produção e digite `confirmar-cutover` para ver o placar **Antes vs Agora** dos ramais voltando. |
 
 **Na tela `confirmar-cutover` (durante o período de teste):**
@@ -53,34 +53,30 @@ bash <(curl -sSL https://raw.githubusercontent.com/munin81/setup/main/setup.sh)
 
 ## Catálogo de Ferramentas — MagnusBilling 8 (Asterisk 20 + PJSIP)
 
-### Instalação e Primeiros Passos (Ordem Recomendada: `1 → 6`)
+### Instalação e Primeiros Passos (Ordem Recomendada: `1 → 7`)
 | Opção | Script | Descrição |
 | :---: | :--- | :--- |
 | **1** | `instalar_magnus.sh` | Instalação limpa oficial do MagnusBilling 8 (Asterisk 20 + PJSIP, Apache e `firewalld`). |
 | **2** | `configurar_horario_brasil.sh` | Verifica e sincroniza o fuso horário do Brasil (Brasília, Cuiabá, Manaus, Rio Branco, Noronha) em 4 camadas: Linux (`timedatectl`), PHP (`php.ini` + override `/etc/php/*/mods-available/magnusbilling.ini`), MariaDB e Asterisk, com opção de corrigir CDRs gravados com `+3h` (UTC). |
 | **3** | `blindar_ssh_magnus.sh` | Altera a porta SSH (padrão recomendado `22022`), restringe o acesso apenas aos IPs/blocos autorizados no `firewalld`/`iptables` e inclui *Deadman Switch* de 300s contra auto-bloqueio. |
-| **4** | `configurar_ssl_mb8.sh` | Emite certificado SSL Let's Encrypt no Apache, bloqueia acesso direto por IP puro (anti-scanner), configura renovação automática e integra TLS/WSS ao Asterisk 20. |
-| **5** | `blindar_web_magnus.sh` | Restringe o painel web no Apache apenas aos IPs/blocos administrativos autorizados (com página customizada ou `403 Forbidden` discreto para visitantes externos). |
-| **6** | `verificar_seguranca_magnus.sh` | Auditoria completa (read-only) de porta SSH, restrição por IP no SSH/Web, certificado SSL, versão/pacote oficial MB8, baseline homologado e firewall. |
+| **4** | `configurar_ssl_mb8.sh` | Emite certificado SSL Let's Encrypt no Apache, bloqueia acesso direto por IP puro (HTTP e HTTPS), configura renovação automática e **já ativa o WebRTC / WSS (`:8089`) no Asterisk 20**. |
+| **5** | `limpar_url_magnus.sh` | Remove o sufixo `/mbilling` da URL, fazendo o painel responder diretamente na raiz (`https://dominio/`) mantendo compatibilidade retroativa com `/mbilling`. |
+| **6** | `blindar_web_magnus.sh` | Restringe o painel web no Apache apenas aos IPs/blocos administrativos autorizados (com página customizada ou `403 Forbidden` discreto para visitantes externos). |
+| **7** | `verificar_seguranca_magnus.sh` | Auditoria completa (read-only) de porta SSH, restrição por IP no SSH/Web, teste real anti-IP puro, SSL, WebRTC/WSS (`:8089`), versão MB8 **ao vivo**, baseline homologado e firewall. |
 
 ### Migração, Atualização e Firewall
 | Opção | Script | Descrição |
 | :---: | :--- | :--- |
-| **7** | `migrar_mb7_para_mb8.sh` | Migração automatizada `MB7 ➔ MB8` via SSH: modo não-invasivo na origem, dump e importação do banco, preservação de tabelas novas do MB8, execução do `UpdateMysql.php`, sanitização de `fromuser` em contas SIP dinâmicas, auto-healing de `extensions_magnus.conf`, sincronização de fuso horário e transferência de áudios/gravações via `rsync`. |
-| **8** | `atualizar_mb8.sh` | Atualização segura do MagnusBilling 8 via pacote oficial (`MagnusBilling8-current.tar.gz` / `update.sh`), com backup prévio completo, `UpdateMysql`, proteção de `extensions_magnus.conf`, ajuste de timezone do PHP, permissões corretas e smoke test pós-update. |
-| **9** | `trocar_ip_servidor.sh` | Cutover seguro de produção: captura baseline de ramais SIP online no servidor antigo, transfere o IP público para o servidor novo com **Deadman Switch real (mínimo 10 minutos, extensível em degraus de +5 min)** e painel comparativo em tempo real de ramais SIP e troncos (`confirmar-cutover`) antes de tornar a troca definitiva. |
-| **10** | `liberar_ip_firewall.sh` | Libera rapidamente o IP de outro servidor no `firewalld`, `iptables` e `fail2ban` (ideal antes de migrações via SSH/Rsync). |
-| **11** | `desfazer_bloqueios_magnus.sh` | Reverte restrições de IP no painel Web e no SSH (com opção de restaurar a porta 22 ou manter a porta customizada). |
+| **8** | `migrar_mb7_para_mb8.sh` | Migração automatizada `MB7 ➔ MB8` via SSH: modo não-invasivo na origem, dump e importação do banco, preservação de tabelas novas do MB8, execução do `UpdateMysql.php`, sanitização de `fromuser` em contas SIP dinâmicas, auto-healing de `extensions_magnus.conf`, sincronização de fuso horário e transferência de áudios/gravações via `rsync`. |
+| **9** | `atualizar_mb8.sh` | Atualização segura do MagnusBilling 8 via pacote oficial (`MagnusBilling8-current.tar.gz` / `update.sh`), com backup prévio completo, `UpdateMysql`, proteção de `extensions_magnus.conf`, ajuste de timezone do PHP, permissões corretas e smoke test pós-update. |
+| **10** | `trocar_ip_servidor.sh` | Cutover seguro de produção: captura baseline de ramais SIP online no servidor antigo, transfere o IP público para o servidor novo com **Deadman Switch real (mínimo 10 minutos, extensível em degraus de +5 min)** e painel comparativo em tempo real de ramais SIP e troncos (`confirmar-cutover`) antes de tornar a troca definitiva. |
+| **11** | `liberar_ip_firewall.sh` | Libera rapidamente o IP de outro servidor no `firewalld`, `iptables` e `fail2ban` (ideal antes de migrações via SSH/Rsync). |
+| **12** | `desfazer_bloqueios_magnus.sh` | Reverte restrições de IP no painel Web e no SSH (com opção de restaurar a porta 22 ou manter a porta customizada). |
 
-### Servidor Web e WebRTC (WSS)
+### WebRTC (Auxiliar), Manutenção de Banco, CDR e Sistema
 | Opção | Script | Descrição |
 | :---: | :--- | :--- |
-| **12** | `limpar_url_magnus.sh` | Remove o sufixo `/mbilling` da URL, fazendo o painel responder diretamente na raiz (`https://dominio/`) mantendo compatibilidade com APIs e callbacks. |
-| **13** | `ativar_webrtc_mb8.sh` | Ativa o servidor HTTPS/WSS interno do Asterisk 20 na porta `8089` (`/etc/asterisk/http.conf`), configura `[transport-wss]` no `pjsip.conf`, exporta certificados SSL e libera `8089/tcp`. |
-
-### Manutenção de Banco, CDR e Sistema
-| Opção | Script | Descrição |
-| :---: | :--- | :--- |
+| **13** | `ativar_webrtc_mb8.sh` | Utilitário auxiliar para ativar/revalidar isoladamente o servidor HTTPS/WSS do Asterisk 20 na porta `8089` (`/etc/asterisk/http.conf`), `[transport-wss]` no `pjsip.conf`, certificados SSL e `8089/tcp` *(a Opção 4 já realiza isso em novas instalações)*. |
 | **14** | `alterar_bloco_did.sh` | Repasse em massa de faixas de DIDs entre clientes com atualização automática das rotas em `pkg_did` e `pkg_did_destination`. |
 | **15** | `deletar_cdr_oferta.sh` | Limpeza seletiva de histórico de CDRs (`pkg_cdr`, `pkg_cdr_failed`) e consumo de pacotes (`pkg_offer_cdr`) de usuários inativos/cancelados. |
 | **16** | `criar_usuario_db.sh` | Criação segura de usuário MySQL/MariaDB remoto restrito por IP (para DBeaver, BI ou automações) com `mysql_native_password` e liberação no firewall. |

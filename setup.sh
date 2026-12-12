@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — setup.sh
-# Versão: 4.2 (12 de dezembro de 2026)
+# Versão: 4.3 (12 de dezembro de 2026)
 # Função: Painel de Controle Interativo para MagnusBilling 8 (Asterisk 20 + PJSIP)
 #         com suporte mantido apenas à migração MB7 -> MB8
 # Autor: Comunidade MagnusBilling
@@ -102,10 +102,10 @@ EOF_ASCII
             echo -e "  ${VERDE}✓ MagnusBilling 8: v${MB8_LOCAL_DB_VER}${NC} (atualizado com o oficial${MB8_LIVE_DB_VER:+ v$MB8_LIVE_DB_VER})"
             ;;
         outdated_db)
-            echo -e "  ${VERMELHO}${NEGRITO}⚠ ATUALIZAÇÃO DISPONÍVEL:${NC} Local ${NEGRITO}v${MB8_LOCAL_DB_VER}${NC} ➔ Oficial ${VERDE}${NEGRITO}v${MB8_LIVE_DB_VER}${NC} (use a Opção 8)"
+            echo -e "  ${VERMELHO}${NEGRITO}⚠ ATUALIZAÇÃO DISPONÍVEL:${NC} Local ${NEGRITO}v${MB8_LOCAL_DB_VER}${NC} ➔ Oficial ${VERDE}${NEGRITO}v${MB8_LIVE_DB_VER}${NC} (use a Opção 9)"
             ;;
         outdated_pkg)
-            echo -e "  ${AMARELO}${NEGRITO}⚠ NOVO PACOTE OFICIAL DISPONÍVEL:${NC} v${MB8_LOCAL_DB_VER} (${MB8_LIVE_PKG_LAST_MOD:-mais recente} — use a Opção 8)"
+            echo -e "  ${AMARELO}${NEGRITO}⚠ NOVO PACOTE OFICIAL DISPONÍVEL:${NC} v${MB8_LOCAL_DB_VER} (${MB8_LIVE_PKG_LAST_MOD:-mais recente} — use a Opção 9)"
             ;;
         not_installed)
             echo -e "  ${AZUL}ℹ MagnusBilling 8 não detectado neste servidor${NC}${MB8_LIVE_DB_VER:+ (versão oficial mais recente: v$MB8_LIVE_DB_VER — use a Opção 1)}"
@@ -129,38 +129,34 @@ show_menu() {
     echo -e "    ${AZUL}↳${NC} Corrige horário +3h UTC nos CDRs e sincroniza Brasília/Cuiabá/Manaus/Acre."
     echo -e " ${NEGRITO}3.${NC} Blindar Acesso SSH no Firewall (por IP e Porta 22022)"
     echo -e "    ${AZUL}↳${NC} Altera porta para 22022, restringe aos seus IPs e remove a porta 22."
-    echo -e " ${NEGRITO}4.${NC} Configurar Certificado SSL — MagnusBilling 8 (Let's Encrypt)"
-    echo -e "    ${AZUL}↳${NC} Emite SSL no Apache, bloqueia IP puro e integra WSS/WebRTC no Asterisk 20."
-    echo -e " ${NEGRITO}5.${NC} Blindar Acesso Web do Painel (por IP)"
+    echo -e " ${NEGRITO}4.${NC} Configurar Certificado SSL + WebRTC/WSS (:8089) — Let's Encrypt"
+    echo -e "    ${AZUL}↳${NC} Emite SSL no Apache, bloqueia IP puro e já ativa WSS/WebRTC no Asterisk 20."
+    echo -e " ${NEGRITO}5.${NC} Limpar URL do Painel (Remover /mbilling)"
+    echo -e "    ${AZUL}↳${NC} Faz o painel responder na raiz (https://dominio/) mantendo compatibilidade."
+    echo -e " ${NEGRITO}6.${NC} Blindar Acesso Web do Painel (por IP)"
     echo -e "    ${AZUL}↳${NC} Restringe painel aos seus IPs (visitantes externos recebem 403 Forbidden)."
-    echo -e " ${NEGRITO}6.${NC} Auditoria de Segurança e Blindagem (Checkup Completo)"
-    echo -e "    ${AZUL}↳${NC} Valida SSH, Web, SSL, versão MB8, baseline homologado e firewall."
+    echo -e " ${NEGRITO}7.${NC} Auditoria de Segurança e Blindagem (Checkup Completo)"
+    echo -e "    ${AZUL}↳${NC} Valida SSH, Web, IP puro, SSL, WSS :8089, versão MB8 ao vivo e firewall."
     echo ""
     echo "=================================================================="
     echo -e "${NEGRITO}${AZUL}          [ MIGRAÇÃO, ATUALIZAÇÃO E FIREWALL ]${NC}"
     echo "=================================================================="
-    echo -e " ${NEGRITO}7.${NC} Migrar MagnusBilling 7 para MagnusBilling 8"
+    echo -e " ${NEGRITO}8.${NC} Migrar MagnusBilling 7 para MagnusBilling 8"
     echo -e "    ${AZUL}↳${NC} Conecta via SSH no MB7, migra dados, converte PJSIP e executa UpdateMysql."
-    echo -e " ${NEGRITO}8.${NC} Atualizar MagnusBilling 8 Oficial"
+    echo -e " ${NEGRITO}9.${NC} Atualizar MagnusBilling 8 Oficial"
     echo -e "    ${AZUL}↳${NC} Backup pré-update, pacote oficial, UpdateMysql e correção de permissões."
-    echo -e " ${NEGRITO}9.${NC} Trocar IP do Servidor (Cutover Seguro c/ Deadman 10 min + Monitor SIP)"
+    echo -e " ${NEGRITO}10.${NC} Trocar IP do Servidor (Cutover Seguro c/ Deadman 10 min + Monitor SIP)"
     echo -e "    ${AZUL}↳${NC} Assume IP de produção com reversão automática (10 min, +5 min/degrau) e placar de ramais SIP."
-    echo -e " ${NEGRITO}10.${NC} Liberar IP no Firewall (SSH / Migração)"
+    echo -e " ${NEGRITO}11.${NC} Liberar IP no Firewall (SSH / Migração)"
     echo -e "    ${AZUL}↳${NC} Libera o IP de outro servidor no firewalld/iptables e fail2ban."
-    echo -e " ${NEGRITO}11.${NC} Desfazer Bloqueios de Segurança (Reabrir Web e SSH)"
+    echo -e " ${NEGRITO}12.${NC} Desfazer Bloqueios de Segurança (Reabrir Web e SSH)"
     echo -e "    ${AZUL}↳${NC} Remove restrições de IP e restaura o acesso global se necessário."
     echo ""
     echo "=================================================================="
-    echo -e "${NEGRITO}${AZUL}               [ SERVIDOR WEB E WEBRTC (WSS) ]${NC}"
+    echo -e "${NEGRITO}${AZUL}          [ WEBRTC, MANUTENÇÃO DE BANCO E SISTEMA ]${NC}"
     echo "=================================================================="
-    echo -e " ${NEGRITO}12.${NC} Limpar URL do Painel (Remover /mbilling)"
-    echo -e "    ${AZUL}↳${NC} Faz o painel responder na raiz (https://dominio/) mantendo compatibilidade."
-    echo -e " ${NEGRITO}13.${NC} Ativar Suporte a WebRTC / WebPhone na Porta 8089 (Asterisk 20 WSS)"
-    echo -e "    ${AZUL}↳${NC} Ativa http.conf (TLS 8089), [transport-wss] no PJSIP, certificados e firewall."
-    echo ""
-    echo "=================================================================="
-    echo -e "${NEGRITO}${AZUL}              [ MANUTENÇÃO DE BANCO E SISTEMA ]${NC}"
-    echo "=================================================================="
+    echo -e " ${NEGRITO}13.${NC} Ativar/Revalidar WebRTC / WebPhone na Porta 8089 (Asterisk 20 WSS)"
+    echo -e "    ${AZUL}↳${NC} Utilitário auxiliar (a Opção 4 já ativa o WSS; use aqui para revalidar/reparar)."
     echo -e " ${NEGRITO}14.${NC} Repasse em Massa de DIDs"
     echo -e "    ${AZUL}↳${NC} Transfere DIDs para outro cliente e atualiza as rotas SIP."
     echo -e " ${NEGRITO}15.${NC} Limpeza Profunda de Inativos (CDR e Ofertas)"
@@ -205,43 +201,43 @@ while true; do
             read -p "Pressione ENTER para voltar ao menu..."
             ;;
         5)
-            bash "$PROJECT_DIR/scripts/instalacao/blindar_web_magnus.sh"
+            bash "$PROJECT_DIR/scripts/instalacao/limpar_url_magnus.sh"
             echo ""
             read -p "Pressione ENTER para voltar ao menu..."
             ;;
         6)
-            bash "$PROJECT_DIR/scripts/diagnostico/verificar_seguranca_magnus.sh"
+            bash "$PROJECT_DIR/scripts/instalacao/blindar_web_magnus.sh"
             echo ""
             read -p "Pressione ENTER para voltar ao menu..."
             ;;
         7)
-            bash "$PROJECT_DIR/scripts/migracao/migrar_mb7_para_mb8.sh"
+            bash "$PROJECT_DIR/scripts/diagnostico/verificar_seguranca_magnus.sh"
             echo ""
             read -p "Pressione ENTER para voltar ao menu..."
             ;;
         8)
+            bash "$PROJECT_DIR/scripts/migracao/migrar_mb7_para_mb8.sh"
+            echo ""
+            read -p "Pressione ENTER para voltar ao menu..."
+            ;;
+        9)
             bash "$PROJECT_DIR/scripts/manutencao/atualizar_mb8.sh"
             atualizar_status_versao_menu
             echo ""
             read -p "Pressione ENTER para voltar ao menu..."
             ;;
-        9)
+        10)
             bash "$PROJECT_DIR/scripts/migracao/trocar_ip_servidor.sh"
             echo ""
             read -p "Pressione ENTER para voltar ao menu..."
             ;;
-        10)
+        11)
             bash "$PROJECT_DIR/scripts/manutencao/liberar_ip_firewall.sh"
             echo ""
             read -p "Pressione ENTER para voltar ao menu..."
             ;;
-        11)
-            bash "$PROJECT_DIR/scripts/manutencao/desfazer_bloqueios_magnus.sh"
-            echo ""
-            read -p "Pressione ENTER para voltar ao menu..."
-            ;;
         12)
-            bash "$PROJECT_DIR/scripts/instalacao/limpar_url_magnus.sh"
+            bash "$PROJECT_DIR/scripts/manutencao/desfazer_bloqueios_magnus.sh"
             echo ""
             read -p "Pressione ENTER para voltar ao menu..."
             ;;

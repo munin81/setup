@@ -1,5 +1,6 @@
 # Changelog
 
+- feat(setup): `setup.sh` (v4.3) — `limpar_url_magnus.sh` promovido para a **Opção 5** (logo após `4` SSL + WebRTC/WSS `:8089`), fechando o fluxo linear `1 → 7` para novos servidores, com `ativar_webrtc_mb8.sh` (`13`) claramente identificado como utilitário auxiliar de revalidação/reparo e todas as referências de opções sincronizadas nos scripts e `README.md`
 - feat(diagnostico): adicionada checagem real de **WebRTC / WSS (`:8089`)** na Opção 6 (`verificar_seguranca_magnus.sh` v2.2 — valida `http show status` na porta `8089`, transporte `[transport-wss]` no PJSIP, certificados em `/etc/asterisk/keys/` e porta `8089/tcp` no firewall)
 - fix(instalacao): `instalar_magnus.sh` (v3.1) agora desativa automaticamente repositórios `cdrom://` em `/etc/apt/sources.list*` (evita falha no `apt-get update` em servidores Debian 11/12/13 instalados via ISO DVD) e valida o código de saída real do `./install.sh`
 - fix(ssl): garante `RewriteEngine On` dentro dos `<VirtualHost>` SSL (`:443`) no `configurar_ssl_mb8.sh` (v1.2), exigido pelo Apache 2.4 para que `RewriteOptions InheritDownBefore` também redirecione `https://<IP>/` para `https://<domínio>/`, com teste real pós-restart em HTTP e HTTPS

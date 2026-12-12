@@ -172,7 +172,7 @@ else
     check_result "FAIL" \
         "Painel Web está ABERTO publicamente para qualquer IP da internet" \
         "A tela de login do MagnusBilling pode ser acessada por qualquer pessoa ou bot." \
-        "Execute a Opção 5 do menu para blindar o acesso web por IP."
+        "Execute a Opção 6 do menu para blindar o acesso web por IP."
 fi
 
 # ---------------------------------------------------------------------
@@ -422,14 +422,14 @@ case "${MB8_UPDATE_STATUS:-offline}" in
         check_result "WARN" \
             "MagnusBilling 8 DESATUALIZADO (local: v${MB8_LOCAL_DB_VER} ➔ oficial ao vivo: v${MB8_LIVE_DB_VER})" \
             "Há uma versão mais recente publicada no repositório oficial (pode conter correções críticas de segurança)." \
-            "Execute a Opção 8 do menu (Atualizar MagnusBilling 8) durante uma janela de manutenção."
+            "Execute a Opção 9 do menu (Atualizar MagnusBilling 8) durante uma janela de manutenção."
         ;;
     outdated_pkg)
         UPDATE_PENDENTE=1
         check_result "WARN" \
             "Novo pacote oficial do MagnusBilling 8 disponível (v${MB8_LOCAL_DB_VER})" \
             "O arquivo MagnusBilling8-current.tar.gz foi republicado em ${MB8_LIVE_PKG_LAST_MOD:-data mais recente} após sua última atualização." \
-            "Execute a Opção 8 do menu (Atualizar MagnusBilling 8) durante uma janela de manutenção."
+            "Execute a Opção 9 do menu (Atualizar MagnusBilling 8) durante uma janela de manutenção."
         ;;
     not_installed)
         check_result "WARN" \
@@ -445,7 +445,7 @@ case "${MB8_UPDATE_STATUS:-offline}" in
         else
             check_result "WARN" \
                 "Não foi possível consultar a versão do MagnusBilling no banco de dados" \
-                "Verifique o serviço MariaDB ou execute a Opção 8 do menu para atualizar/validar."
+                "Verifique o serviço MariaDB ou execute a Opção 9 do menu para atualizar/validar."
         fi
         ;;
 esac
@@ -491,7 +491,7 @@ if [ "$SSH_PORT" -ne 22 ] && [ "$SSH_ABERTO_GLOBAL" -eq 0 ] && [ "$WEB_BLINDADA"
     echo -e "  ${VERDE}✓${NC} Porta SSH alterada para TCP $SSH_PORT (sem uso da porta 22 padrão)"
     echo -e "  ${VERDE}✓${NC} Acesso SSH bloqueado a nível de firewall para IPs não cadastrados"
     echo -e "  ${VERDE}✓${NC} Acesso WEB restrito a IPs cadastrados (bloqueio 403 para visitantes)"
-    [ "$UPDATE_PENDENTE" -eq 1 ] && echo -e "  ${AMARELO}ℹ${NC} ${AMARELO}Lembrete:${NC} Há atualização disponível do MagnusBilling 8 (execute a Opção 8 em janela de manutenção)."
+    [ "$UPDATE_PENDENTE" -eq 1 ] && echo -e "  ${AMARELO}ℹ${NC} ${AMARELO}Lembrete:${NC} Há atualização disponível do MagnusBilling 8 (execute a Opção 9 em janela de manutenção)."
     echo ""
     echo "  Seu servidor está protegido contra scanners e invasões não autorizadas."
 else
@@ -502,8 +502,8 @@ else
     echo "  Para deixar este MagnusBilling seguro conforme o padrão recomendado:"
     [ "$SSH_PORT" -eq 22 ] && echo -e "    ${AMARELO}•${NC} Alterar a porta SSH da padrão 22 para 22022 (Opção 3 do menu)"
     [ "$SSH_ABERTO_GLOBAL" -eq 1 ] && echo -e "    ${AMARELO}•${NC} Restringir a porta SSH no firewall para seus IPs (Opção 3 do menu)"
-    [ "$WEB_BLINDADA" -eq 0 ] && echo -e "    ${AMARELO}•${NC} Restringir o acesso ao painel Web apenas aos seus IPs (Opção 5 do menu)"
-    [ "$UPDATE_PENDENTE" -eq 1 ] && echo -e "    ${AMARELO}•${NC} Atualizar o MagnusBilling 8 (Opção 8 do menu)"
+    [ "$WEB_BLINDADA" -eq 0 ] && echo -e "    ${AMARELO}•${NC} Restringir o acesso ao painel Web apenas aos seus IPs (Opção 6 do menu)"
+    [ "$UPDATE_PENDENTE" -eq 1 ] && echo -e "    ${AMARELO}•${NC} Atualizar o MagnusBilling 8 (Opção 9 do menu)"
     echo ""
 fi
 

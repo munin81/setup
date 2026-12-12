@@ -46,7 +46,7 @@ for ARG in "$@"; do
       echo ""
       warn "O suporte ao MagnusBilling 7 foi descontinuado no Magnus Utilities."
       info "Apenas o MagnusBilling 8 (Asterisk 20 + PJSIP) é suportado para novas instalações."
-      info "Para migrar um servidor MB7 existente para MB8, utilize a Opção 10 do menu (migrar_mb7_para_mb8.sh)."
+      info "Para migrar um servidor MB7 existente para MB8, utilize a Opção 7 do menu (migrar_mb7_para_mb8.sh)."
       erro "Instalação do MagnusBilling 7 não é mais suportada."
       ;;
   esac

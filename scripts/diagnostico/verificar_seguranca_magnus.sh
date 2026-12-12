@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — verificar_seguranca_magnus.sh
-# Versão: 1.0 (24 de outubro de 2026)
+# Versão: 2.0 (12 de dezembro de 2026)
 # Função: Auditoria completa de segurança defensiva do MagnusBilling:
 #         - Valida se o SSH NÃO está na porta padrão 22
 #         - Valida se o SSH NÃO está aberto para qualquer IP
@@ -93,7 +93,7 @@ if [ "$SSH_PORT" -eq 22 ]; then
     check_result "FAIL" \
         "Porta SSH está configurada na porta padrão 22" \
         "A porta 22 é o alvo primário de botnets, scanners automáticos e ataques de força bruta." \
-        "Execute a Opção 2 do menu para alterar a porta (recomendado: 22022)."
+        "Execute a Opção 3 do menu para alterar a porta (recomendado: 22022)."
 else
     check_result "PASS" \
         "Porta SSH alterada com sucesso (TCP $SSH_PORT)" \
@@ -136,7 +136,7 @@ if [ "$SSH_ABERTO_GLOBAL" -eq 1 ]; then
     check_result "FAIL" \
         "Porta SSH está ABERTA para qualquer IP da internet (0.0.0.0/0)" \
         "Qualquer computador do mundo pode tentar conexão na sua porta SSH." \
-        "Execute a Opção 2 do menu para restringir o SSH apenas aos seus IPs/blocos autorizados."
+        "Execute a Opção 3 do menu para restringir o SSH apenas aos seus IPs/blocos autorizados."
 elif [ -n "$IPS_SSH_AUTORIZADOS" ]; then
     check_result "PASS" \
         "Acesso SSH blindado e restrito exclusivamente a IPs autorizados" \
@@ -172,7 +172,7 @@ else
     check_result "FAIL" \
         "Painel Web está ABERTO publicamente para qualquer IP da internet" \
         "A tela de login do MagnusBilling pode ser acessada por qualquer pessoa ou bot." \
-        "Execute a Opção 3 do menu para blindar o acesso web por IP."
+        "Execute a Opção 5 do menu para blindar o acesso web por IP."
 fi
 
 # ---------------------------------------------------------------------
@@ -195,7 +195,7 @@ else
     check_result "WARN" \
         "Acesso direto por IP puro não possui redirecionamento canônico forçado" \
         "Visitantes que digitarem o IP direto podem tentar interagir fora do domínio SSL." \
-        "Execute a Opção 6 do menu para reconfigurar o SSL com proteção anti-IP."
+        "Execute a Opção 4 do menu para reconfigurar o SSL com proteção anti-IP."
 fi
 
 # ---------------------------------------------------------------------
@@ -255,7 +255,7 @@ else
     check_result "FAIL" \
         "Servidor Web sem certificado SSL ativo na porta 443" \
         "O tráfego web trafega em texto claro sem criptografia." \
-        "Execute a Opção 6 do menu para gerar o SSL Let's Encrypt."
+        "Execute a Opção 4 do menu para gerar o SSL Let's Encrypt."
 fi
 
 # ---------------------------------------------------------------------
@@ -274,7 +274,7 @@ if [ "$MYSQL_PUBLICO" -eq 1 ]; then
     check_result "FAIL" \
         "Porta 3306 do MySQL está ABERTA para qualquer IP na zona pública do firewall" \
         "A porta de banco de dados não deve ser pública para a internet." \
-        "Remova a porta 3306 da zona pública do firewalld e libere apenas para IPs específicos via Opção 15."
+        "Remova a porta 3306 da zona pública do firewalld e libere apenas para IPs específicos via Opção 16."
 else
     check_result "PASS" \
         "Porta 3306 do MySQL protegida (não está exposta publicamente para a internet)"
@@ -303,36 +303,66 @@ fi
 titulo "8. Versão, Patches e Compatibilidade de Arquitetura do MagnusBilling"
 
 MB_DIR="/var/www/html/mbilling"
-COMMITS_BEHIND=0
+STATE_FILE="/var/lib/magnus-utils/mb8-last-package.env"
+PACKAGE_URL="https://magnusbilling.org/download/MagnusBilling8-current.tar.gz"
+UPDATE_PENDENTE=0
 
-if [ -d "$MB_DIR/.git" ]; then
-    BRANCH=$(git -C "$MB_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "source")
-    [ "$BRANCH" = "HEAD" ] && BRANCH="source"
-    COMMIT_LOCAL=$(git -C "$MB_DIR" log -1 --format="%h (%cd)" --date=short 2>/dev/null || echo "desconhecido")
+# Lê a versão real do banco (unix_socket ou /root/passwordMysql.log)
+LOCAL_DB_VER=""
+if mysql -u root -e "SELECT 1;" >/dev/null 2>&1; then
+    LOCAL_DB_VER=$(mysql -u root -N mbilling -e "SELECT config_value FROM pkg_configuration WHERE config_key = 'version' LIMIT 1;" 2>/dev/null | tr -d '[:space:]')
+elif [ -f "/root/passwordMysql.log" ]; then
+    DB_ROOT_PWD=$(cat /root/passwordMysql.log 2>/dev/null | tr -d '[:space:]')
+    LOCAL_DB_VER=$(MYSQL_PWD="$DB_ROOT_PWD" mysql -u root -N mbilling -e "SELECT config_value FROM pkg_configuration WHERE config_key = 'version' LIMIT 1;" 2>/dev/null | tr -d '[:space:]')
+fi
 
-    # Tenta checar com timeout de 4 segundos para não travar se offline
-    if timeout 4 git -C "$MB_DIR" fetch origin "$BRANCH" >/dev/null 2>&1; then
-        COMMITS_BEHIND=$(git -C "$MB_DIR" rev-list --count HEAD.."origin/$BRANCH" 2>/dev/null || echo "0")
+# Consulta metadados do pacote oficial compilado (Last-Modified / ETag)
+REMOTE_ETAG=""
+REMOTE_LAST_MOD=""
+if command -v curl >/dev/null 2>&1; then
+    PKG_HEADERS=$(curl -sSI --max-time 6 "$PACKAGE_URL" 2>/dev/null || true)
+    REMOTE_LAST_MOD=$(echo "$PKG_HEADERS" | grep -i '^last-modified:' | head -1 | cut -d':' -f2- | tr -d '\r' | sed 's/^ *//')
+    REMOTE_ETAG=$(echo "$PKG_HEADERS" | grep -i '^etag:' | head -1 | cut -d':' -f2- | tr -d '\r"' | sed 's/^ *//')
+fi
 
-        if [ "$COMMITS_BEHIND" -eq 0 ]; then
-            check_result "PASS" \
-                "MagnusBilling está atualizado no commit mais recente ($COMMIT_LOCAL)" \
-                "Nenhum patch de segurança ou correção pendente no repositório oficial."
-        else
-            check_result "WARN" \
-                "MagnusBilling possui $COMMITS_BEHIND atualização(ões) pendente(s) no repositório oficial" \
-                "Versão local: $COMMIT_LOCAL. Versões desatualizadas podem conter vulnerabilidades ou bugs corrigidos." \
-                "Execute a Opção 11 do menu (Atualizar MagnusBilling 8) durante uma janela de manutenção."
-        fi
-    else
+LAST_APPLIED_ETAG=""
+if [ -f "$STATE_FILE" ]; then
+    # shellcheck disable=SC1090
+    source "$STATE_FILE" 2>/dev/null || true
+fi
+
+TARGET_DB_VER="${MB8_HOMOLOGATED_DB_VERSION:-8.0.0.27}"
+
+if [ -n "$LAST_APPLIED_ETAG" ] && [ -n "$REMOTE_ETAG" ]; then
+    if [ "$LAST_APPLIED_ETAG" = "$REMOTE_ETAG" ]; then
         check_result "PASS" \
-            "MagnusBilling em execução no commit $COMMIT_LOCAL" \
-            "Servidor offline ou timeout ao consultar GitHub no momento."
+            "MagnusBilling 8 atualizado no pacote oficial mais recente (versão ${LOCAL_DB_VER:-$TARGET_DB_VER})" \
+            "Pacote oficial aplicado: ${REMOTE_LAST_MOD:-mais recente} (sem patches pendentes)."
+    else
+        UPDATE_PENDENTE=1
+        check_result "WARN" \
+            "Existe um pacote oficial mais recente do MagnusBilling 8 disponível" \
+            "Versão local no banco: ${LOCAL_DB_VER:-desconhecida} | Novo pacote publicado em: ${REMOTE_LAST_MOD:-recente}." \
+            "Execute a Opção 8 do menu (Atualizar MagnusBilling 8) durante uma janela de manutenção."
+    fi
+elif [ -n "$LOCAL_DB_VER" ]; then
+    # Compara versão semântica do banco com a versão homologada
+    MENOR_VER=$(printf '%s\n%s\n' "$TARGET_DB_VER" "$LOCAL_DB_VER" | sort -V | head -n1)
+    if [ "$MENOR_VER" = "$TARGET_DB_VER" ]; then
+        check_result "PASS" \
+            "MagnusBilling 8 na versão homologada (${LOCAL_DB_VER})" \
+            "Banco em dia com a versão de referência (${TARGET_DB_VER})${REMOTE_LAST_MOD:+ | Pacote oficial: $REMOTE_LAST_MOD}."
+    else
+        UPDATE_PENDENTE=1
+        check_result "WARN" \
+            "MagnusBilling 8 desatualizado (local: ${LOCAL_DB_VER} / recomendada: ${TARGET_DB_VER})" \
+            "Versões anteriores podem conter vulnerabilidades ou bugs já corrigidos." \
+            "Execute a Opção 8 do menu (Atualizar MagnusBilling 8) durante uma janela de manutenção."
     fi
 else
     check_result "WARN" \
-        "Diretório $MB_DIR não é um repositório git rastreado" \
-        "Recomenda-se utilizar a Opção 11 do menu para padronizar e atualizar o sistema."
+        "Não foi possível consultar a versão do MagnusBilling no banco de dados" \
+        "Verifique o serviço MariaDB ou execute a Opção 8 do menu para atualizar/validar."
 fi
 
 # Auditoria de Mudança de Arquitetura em relação ao Baseline Homologado
@@ -340,15 +370,15 @@ if declare -f verificar_compatibilidade_mb8 >/dev/null 2>&1; then
     verificar_compatibilidade_mb8 --audit
     if [ "${MB8_ARCH_STATUS:-0}" -eq 0 ]; then
         check_result "PASS" \
-            "Arquitetura MagnusBilling 8 compatível com o Baseline Homologado (${MB8_HOMOLOGATED_SHORT:-7722ae4})" \
+            "Arquitetura MagnusBilling 8 compatível com o Baseline Homologado (${MB8_HOMOLOGATED_SHORT:-f67b5ec})" \
             "Os pilares estruturais (AsteriskAccess.php, UpdateMysqlCommand.php, install.sh) permanecem compatíveis."
     elif [ "${MB8_ARCH_STATUS:-0}" -eq 1 ]; then
         check_result "WARN" \
-            "Novos commits secundários detectados no repositório oficial após o baseline ${MB8_HOMOLOGATED_SHORT:-7722ae4}" \
+            "Novos commits secundários detectados no repositório oficial após o baseline ${MB8_HOMOLOGATED_SHORT:-f67b5ec}" \
             "Os arquivos estruturais principais não mudaram, mas há atualizações em controllers/models."
     else
         check_result "WARN" \
-            "Mudança em arquivos estruturais do MagnusBilling 8 detectada após o baseline ${MB8_HOMOLOGATED_SHORT:-7722ae4}" \
+            "Mudança em arquivos estruturais do MagnusBilling 8 detectada após o baseline ${MB8_HOMOLOGATED_SHORT:-f67b5ec}" \
             "O repositório oficial alterou componentes centrais (PJSIP/Instalador/Migrations)." \
             "Homologue as mudanças em ambiente de testes antes de rodar scripts em produção."
     fi
@@ -376,7 +406,7 @@ if [ "$SSH_PORT" -ne 22 ] && [ "$SSH_ABERTO_GLOBAL" -eq 0 ] && [ "$WEB_BLINDADA"
     echo -e "  ${VERDE}✓${NC} Porta SSH alterada para TCP $SSH_PORT (sem uso da porta 22 padrão)"
     echo -e "  ${VERDE}✓${NC} Acesso SSH bloqueado a nível de firewall para IPs não cadastrados"
     echo -e "  ${VERDE}✓${NC} Acesso WEB restrito a IPs cadastrados (bloqueio 403 para visitantes)"
-    [ "$COMMITS_BEHIND" -gt 0 ] && echo -e "  ${AMARELO}ℹ${NC} ${AMARELO}Lembrete:${NC} Existem $COMMITS_BEHIND updates pendentes (agende via Opção 11 em janela de manutenção)."
+    [ "$UPDATE_PENDENTE" -eq 1 ] && echo -e "  ${AMARELO}ℹ${NC} ${AMARELO}Lembrete:${NC} Há atualização disponível do MagnusBilling 8 (execute a Opção 8 em janela de manutenção)."
     echo ""
     echo "  Seu servidor está protegido contra scanners e invasões não autorizadas."
 else
@@ -385,10 +415,10 @@ else
     echo -e "  ${VERMELHO}${NEGRITO}══════════════════════════════════════════════════════════════════${NC}"
     echo ""
     echo "  Para deixar este MagnusBilling seguro conforme o padrão recomendado:"
-    [ "$SSH_PORT" -eq 22 ] && echo -e "    ${AMARELO}•${NC} Alterar a porta SSH da padrão 22 para 22022 (Opção 2 do menu)"
-    [ "$SSH_ABERTO_GLOBAL" -eq 1 ] && echo -e "    ${AMARELO}•${NC} Restringir a porta SSH no firewall para seus IPs (Opção 2 do menu)"
-    [ "$WEB_BLINDADA" -eq 0 ] && echo -e "    ${AMARELO}•${NC} Restringir o acesso ao painel Web apenas aos seus IPs (Opção 3 do menu)"
-    [ "$COMMITS_BEHIND" -gt 0 ] && echo -e "    ${AMARELO}•${NC} Atualizar o MagnusBilling 8 (Opção 11 do menu — $COMMITS_BEHIND updates pendentes)"
+    [ "$SSH_PORT" -eq 22 ] && echo -e "    ${AMARELO}•${NC} Alterar a porta SSH da padrão 22 para 22022 (Opção 3 do menu)"
+    [ "$SSH_ABERTO_GLOBAL" -eq 1 ] && echo -e "    ${AMARELO}•${NC} Restringir a porta SSH no firewall para seus IPs (Opção 3 do menu)"
+    [ "$WEB_BLINDADA" -eq 0 ] && echo -e "    ${AMARELO}•${NC} Restringir o acesso ao painel Web apenas aos seus IPs (Opção 5 do menu)"
+    [ "$UPDATE_PENDENTE" -eq 1 ] && echo -e "    ${AMARELO}•${NC} Atualizar o MagnusBilling 8 (Opção 8 do menu)"
     echo ""
 fi
 

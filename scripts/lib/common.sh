@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — Funções comuns e compartilhadas
-# Versão: 2.3 (11/12/2026)
+# Versão: 2.4 (12/12/2026)
 # Função: Prover formatação, cores, funções úteis de validação e
 #         detector de mudanças de arquitetura do MagnusBilling 8
 # Autor: Comunidade MagnusBilling
@@ -44,9 +44,10 @@ backup_arquivo() {
 # =====================================================================
 # Baseline Homologado do MagnusBilling 8 (Detector de Drift de Arquitetura)
 # =====================================================================
-MB8_HOMOLOGATED_COMMIT="7722ae4e5aae2b01c4082eecfd09169010b0c3ad"
-MB8_HOMOLOGATED_SHORT="7722ae4"
-MB8_HOMOLOGATED_DATE="2026-12-10"
+MB8_HOMOLOGATED_COMMIT="f67b5ec5e52cc349dbfb631c87feef62573186b8"
+MB8_HOMOLOGATED_SHORT="f67b5ec"
+MB8_HOMOLOGATED_DATE="2026-12-11"
+MB8_HOMOLOGATED_DB_VERSION="8.0.0.27"
 MB8_UPSTREAM_REPO="magnussolution/magnusbilling"
 MB8_UPSTREAM_BRANCH="source"
 
@@ -75,15 +76,15 @@ verificar_compatibilidade_mb8() {
   if command -v curl >/dev/null 2>&1; then
     local COMPARE_URL="https://api.github.com/repos/${MB8_UPSTREAM_REPO}/compare/${MB8_HOMOLOGATED_COMMIT}...${MB8_UPSTREAM_BRANCH}"
     local COMPARE_JSON
-    COMPARE_JSON=$(curl -sSL --max-time 5 "$COMPARE_URL" 2>/dev/null || true)
+    COMPARE_JSON=$(curl -sSL --max-time 6 -H "User-Agent: MagnusUtils-DriftCheck" "$COMPARE_URL" 2>/dev/null || true)
 
     if echo "$COMPARE_JSON" | grep -q '"ahead_by"'; then
-      AHEAD_BY=$(echo "$COMPARE_JSON" | grep -m1 '"ahead_by":' | sed -E 's/.*"ahead_by": *([0-9]+).*/\1/')
+      AHEAD_BY=$(echo "$COMPARE_JSON" | grep -oE '"ahead_by":[[:space:]]*[0-9]+' | head -1 | sed -E 's/.*"ahead_by":[[:space:]]*([0-9]+)/\1/')
       AHEAD_BY=${AHEAD_BY:-0}
 
       if [ "$AHEAD_BY" -gt 0 ] 2>/dev/null; then
         local CHANGED_FILES
-        CHANGED_FILES=$(echo "$COMPARE_JSON" | grep '"filename":' | sed -E 's/.*"filename": *"([^"]+)".*/\1/' | sort -u)
+        CHANGED_FILES=$(echo "$COMPARE_JSON" | grep -oE '"filename":[[:space:]]*"[^"]+"' | sed -E 's/.*"filename":[[:space:]]*"([^"]+)"/\1/' | sort -u)
 
         while IFS= read -r FILE_PATH; do
           [ -z "$FILE_PATH" ] && continue

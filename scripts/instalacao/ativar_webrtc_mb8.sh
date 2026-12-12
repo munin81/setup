@@ -139,7 +139,7 @@ DOMINIO=$(echo "$DOMINIO" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
 
 LE_DIR="/etc/letsencrypt/live/${DOMINIO}"
 if [ ! -f "${LE_DIR}/fullchain.pem" ] || [ ! -f "${LE_DIR}/privkey.pem" ]; then
-    erro "Certificados não encontrados em ${LE_DIR}/. Emita o SSL primeiro pela Opção 6 do menu."
+    erro "Certificados não encontrados em ${LE_DIR}/. Emita o SSL primeiro pela Opção 4 do menu."
 fi
 
 echo ""

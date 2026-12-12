@@ -79,8 +79,8 @@ elif command -v iptables >/dev/null 2>&1; then
     warn "Firewalld não encontrado — será utilizado iptables."
 else
     warn "Nenhum firewall (firewalld ou iptables) foi encontrado neste servidor!"
-    info "Em servidores Debian 12/13 recém-instalados, o firewalld é instalado automaticamente pelo instalador do MagnusBilling 8 (Opção 9)."
-    info "Você pode instalar o MagnusBilling 8 primeiro (Opção 9) ou instalar o firewalld agora:"
+    info "Em servidores Debian 12/13 recém-instalados, o firewalld é instalado automaticamente pelo instalador do MagnusBilling 8 (Opção 1)."
+    info "Você pode instalar o MagnusBilling 8 primeiro (Opção 1) ou instalar o firewalld agora:"
     echo -e "      ${VERDE}apt update && apt install -y firewalld && systemctl enable --now firewalld${NC}"
     echo ""
     erro "Blindagem abortada: instale/ative o firewalld antes de executar a blindagem SSH."

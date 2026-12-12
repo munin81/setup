@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — configurar_ssl_mb8.sh
-# Versão: 1.1 (12 de dezembro de 2026)
+# Versão: 1.2 (12 de dezembro de 2026)
 # Função: Instalação e configuração de SSL Let's Encrypt para MagnusBilling 8
 #         (Apache 2.4 + Debian 12 + integração Asterisk 20 WebRTC/PJSIP)
 # Autor: Comunidade MagnusBilling
@@ -162,11 +162,19 @@ ok "Certificado SSL emitido e vinculado ao Apache com sucesso!"
 # ---------------------------------------------------------------------
 info "Configurando Apache para impedir navegação direta por IP puro..."
 
-# Normaliza redirecionamento na porta 80 para ser incondicional
-for VH in /etc/apache2/sites-enabled/*.conf /etc/apache2/sites-available/*.conf; do
-    [ -f "$VH" ] || continue
-    if grep -q "RewriteCond %{SERVER_NAME}" "$VH"; then
-        sed -i '/RewriteCond %{SERVER_NAME}/d' "$VH"
+# Normaliza vhosts habilitados:
+# - remove RewriteCond %{SERVER_NAME} (torna redirect :80 incondicional)
+# - garante RewriteEngine On dentro de todo <VirtualHost> (inclusive :443 SSL),
+#   exigido pelo Apache 2.4 para herdar RewriteOptions InheritDownBefore!
+for VH in /etc/apache2/sites-enabled/*.conf; do
+    [ -e "$VH" ] || continue
+    REAL_VH=$(readlink -f "$VH")
+    [ -f "$REAL_VH" ] || continue
+    if grep -q "RewriteCond %{SERVER_NAME}" "$REAL_VH"; then
+        sed -i '/RewriteCond %{SERVER_NAME}/d' "$REAL_VH"
+    fi
+    if grep -qi "<VirtualHost" "$REAL_VH" && ! grep -qiE "^[[:space:]]*RewriteEngine[[:space:]]+On" "$REAL_VH"; then
+        sed -i -E "/<VirtualHost[^>]*>/a\\    RewriteEngine On" "$REAL_VH"
     fi
 done
 
@@ -310,15 +318,24 @@ info "Reiniciando servidor web Apache..."
 systemctl restart apache2
 ok "Apache 2.4 reiniciado."
 
-# Validação real de redirecionamento anti-IP puro
+# Validação real de redirecionamento anti-IP puro (HTTP :80 e HTTPS :443)
 if command -v curl >/dev/null 2>&1 && [ -n "$SERVER_PUBLIC_IP" ]; then
     TEST_IP_HDR=$(curl -sSI --max-time 4 -H "Host: $SERVER_PUBLIC_IP" "http://127.0.0.1/" 2>/dev/null || true)
     TEST_IP_CODE=$(echo "$TEST_IP_HDR" | head -1 | awk '{print $2}')
     TEST_IP_LOC=$(echo "$TEST_IP_HDR" | grep -i '^location:' | head -1 | cut -d':' -f2- | tr -d '\r' | sed 's/^ *//')
     if [[ "$TEST_IP_CODE" =~ ^30[1278]$ ]] && echo "$TEST_IP_LOC" | grep -qi "https://${DOMAIN}"; then
-        ok "Teste real anti-IP aprovado: http://${SERVER_PUBLIC_IP}/ ➔ HTTP ${TEST_IP_CODE} (${TEST_IP_LOC})."
+        ok "Teste real anti-IP (HTTP) aprovado: http://${SERVER_PUBLIC_IP}/ ➔ HTTP ${TEST_IP_CODE} (${TEST_IP_LOC})."
     else
-        warn "Atenção: teste local contra Host: ${SERVER_PUBLIC_IP} retornou HTTP ${TEST_IP_CODE:-?} (${TEST_IP_LOC:-sem Location}). Verifique apache2ctl -S."
+        warn "Atenção: teste local HTTP contra Host: ${SERVER_PUBLIC_IP} retornou HTTP ${TEST_IP_CODE:-?} (${TEST_IP_LOC:-sem Location})."
+    fi
+
+    TEST_IPS_HDR=$(curl -skI --max-time 4 -H "Host: $SERVER_PUBLIC_IP" "https://127.0.0.1/" 2>/dev/null || true)
+    TEST_IPS_CODE=$(echo "$TEST_IPS_HDR" | head -1 | awk '{print $2}')
+    TEST_IPS_LOC=$(echo "$TEST_IPS_HDR" | grep -i '^location:' | head -1 | cut -d':' -f2- | tr -d '\r' | sed 's/^ *//')
+    if [[ "$TEST_IPS_CODE" =~ ^30[1278]$ ]] && echo "$TEST_IPS_LOC" | grep -qi "https://${DOMAIN}"; then
+        ok "Teste real anti-IP (HTTPS) aprovado: https://${SERVER_PUBLIC_IP}/ ➔ HTTP ${TEST_IPS_CODE} (${TEST_IPS_LOC})."
+    else
+        warn "Atenção: teste local HTTPS contra Host: ${SERVER_PUBLIC_IP} retornou HTTP ${TEST_IPS_CODE:-?} (${TEST_IPS_LOC:-sem Location})."
     fi
 fi
 

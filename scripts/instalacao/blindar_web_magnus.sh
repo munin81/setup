@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — blindar_web_magnus.sh
-# Versão: 2.0 (19 de junho de 2026)
+# Versão: 2.1 (12 de dezembro de 2026)
 # Função: Restringir o acesso WEB ao painel MagnusBilling a um ou mais
 #         IPs/blocos autorizados, exibindo uma página "Acesso Não
 #         Autorizado" para todos os demais (domínio E IP direto).
@@ -186,14 +186,14 @@ else
 # Magnus Utilities — Blindagem de acesso web do painel por IP (Modo Stealth)
 # Gerado por blindar_web_magnus.sh — não editar manualmente.
 
-# Exceção: validação do Let's Encrypt (senão a renovação do SSL quebra)
-<Location /.well-known/acme-challenge>
-    Require all granted
-</Location>
-
 # Restrição GLOBAL — vale para todo VirtualHost (domínio e IP, :80 e :443)
 <Location />
     Require ip 127.0.0.1 ::1 $ALLOWED
+</Location>
+
+# Exceção: validação do Let's Encrypt (deve vir DEPOIS de <Location /> no Apache 2.4)
+<Location /.well-known/acme-challenge>
+    Require all granted
 </Location>
 CONFEOF
     ok "Modo 403 discreto configurado (sem exibição de marca ou sistema)."

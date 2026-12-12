@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — configurar_ssl_mb8.sh
-# Versão: 1.0 (24 de outubro de 2026)
+# Versão: 1.1 (12 de dezembro de 2026)
 # Função: Instalação e configuração de SSL Let's Encrypt para MagnusBilling 8
 #         (Apache 2.4 + Debian 12 + integração Asterisk 20 WebRTC/PJSIP)
 # Autor: Comunidade MagnusBilling
@@ -171,20 +171,24 @@ for VH in /etc/apache2/sites-enabled/*.conf /etc/apache2/sites-available/*.conf;
 done
 
 # Cria regra para redirecionar qualquer acesso por IP direto (HTTP/HTTPS) para o domínio oficial
+# RewriteOptions InheritDownBefore é OBRIGATÓRIO no Apache 2.4 para que regras em conf-enabled
+# sejam herdadas e aplicadas dentro de todos os blocos <VirtualHost> (:80 e :443).
 BLOCK_IP_CONF="/etc/apache2/conf-available/magnus-forcar-dominio.conf"
 cat << EOF_REDIRECT > "$BLOCK_IP_CONF"
 # Magnus Utilities — Bloqueio de IP direto e redirecionamento para domínio canônico
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    # Se o host acessado não for exatamente o domínio oficial, redireciona para HTTPS do domínio
-    RewriteCond %{HTTP_HOST} !^${DOMAIN//./\\.}$ [NC]
+    RewriteOptions InheritDownBefore
+    # Se o host acessado não for o domínio oficial (nem loopback local), redireciona para HTTPS do domínio
+    RewriteCond %{HTTP_HOST} !^${DOMAIN//./\\.}(:443|:80)?$ [NC]
+    RewriteCond %{HTTP_HOST} !^(127\.0\.0\.1|localhost)(:[0-9]+)?$ [NC]
     RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
     RewriteRule ^ https://${DOMAIN}%{REQUEST_URI} [L,R=301]
 </IfModule>
 EOF_REDIRECT
 
 a2enconf magnus-forcar-dominio >/dev/null 2>&1
-ok "Acesso web por IP puro bloqueado (redirecionado automaticamente para https://$DOMAIN)."
+ok "Acesso web por IP puro bloqueado via RewriteOptions InheritDownBefore (redirecionado para https://$DOMAIN)."
 
 # ---------------------------------------------------------------------
 # 5. Integração com Asterisk 20 (WebRTC / PJSIP WSS)
@@ -305,6 +309,18 @@ ok "Timer certbot.timer ativo."
 info "Reiniciando servidor web Apache..."
 systemctl restart apache2
 ok "Apache 2.4 reiniciado."
+
+# Validação real de redirecionamento anti-IP puro
+if command -v curl >/dev/null 2>&1 && [ -n "$SERVER_PUBLIC_IP" ]; then
+    TEST_IP_HDR=$(curl -sSI --max-time 4 -H "Host: $SERVER_PUBLIC_IP" "http://127.0.0.1/" 2>/dev/null || true)
+    TEST_IP_CODE=$(echo "$TEST_IP_HDR" | head -1 | awk '{print $2}')
+    TEST_IP_LOC=$(echo "$TEST_IP_HDR" | grep -i '^location:' | head -1 | cut -d':' -f2- | tr -d '\r' | sed 's/^ *//')
+    if [[ "$TEST_IP_CODE" =~ ^30[1278]$ ]] && echo "$TEST_IP_LOC" | grep -qi "https://${DOMAIN}"; then
+        ok "Teste real anti-IP aprovado: http://${SERVER_PUBLIC_IP}/ ➔ HTTP ${TEST_IP_CODE} (${TEST_IP_LOC})."
+    else
+        warn "Atenção: teste local contra Host: ${SERVER_PUBLIC_IP} retornou HTTP ${TEST_IP_CODE:-?} (${TEST_IP_LOC:-sem Location}). Verifique apache2ctl -S."
+    fi
+fi
 
 # ---------------------------------------------------------------------
 # 7. Resumo e Validação Final

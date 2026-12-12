@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — verificar_seguranca_magnus.sh
-# Versão: 2.0 (12 de dezembro de 2026)
+# Versão: 2.1 (12 de dezembro de 2026)
 # Função: Auditoria completa de segurança defensiva do MagnusBilling:
 #         - Valida se o SSH NÃO está na porta padrão 22
 #         - Valida se o SSH NÃO está aberto para qualquer IP
@@ -176,26 +176,64 @@ else
 fi
 
 # ---------------------------------------------------------------------
-# 4. Checagem de Acesso Direto por IP Puro (Domínio Canônico)
+# 4. Checagem REAL de Acesso Direto por IP Puro (Domínio Canônico)
 # ---------------------------------------------------------------------
 titulo "4. Proteção contra Acesso Web por IP Puro"
 
-IP_PURO_BLOQUEADO=0
-if [ -f /etc/apache2/conf-enabled/magnus-forcar-dominio.conf ]; then
-    if grep -q "RewriteRule" /etc/apache2/conf-enabled/magnus-forcar-dominio.conf; then
-        IP_PURO_BLOQUEADO=1
+TEST_IP_HOST=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1); exit}')
+[ -z "$TEST_IP_HOST" ] && TEST_IP_HOST=$(hostname -I 2>/dev/null | awk '{print $1}')
+[ -z "$TEST_IP_HOST" ] && TEST_IP_HOST="203.0.113.10"
+
+IP_HTTP_OK=0
+IP_HTTPS_OK=1
+HTTP_IP_CODE=""
+HTTP_IP_LOC=""
+HTTPS_IP_CODE=""
+HTTPS_IP_LOC=""
+
+if command -v curl >/dev/null 2>&1; then
+    # Testa HTTP (:80) simulando acesso direto pelo IP do servidor
+    HTTP_IP_HDR=$(curl -sSI --max-time 4 -H "Host: ${TEST_IP_HOST}" "http://127.0.0.1/" 2>/dev/null || true)
+    HTTP_IP_CODE=$(echo "$HTTP_IP_HDR" | head -1 | awk '{print $2}')
+    HTTP_IP_LOC=$(echo "$HTTP_IP_HDR" | grep -i '^location:' | head -1 | cut -d':' -f2- | tr -d '\r' | sed 's/^ *//')
+
+    if [[ "$HTTP_IP_CODE" =~ ^30[1278]$ ]] && echo "$HTTP_IP_LOC" | grep -qiE '^https://[^/]+' && ! echo "$HTTP_IP_LOC" | grep -qiE "^https?://${TEST_IP_HOST//./\\.}([:/]|$)"; then
+        IP_HTTP_OK=1
+    elif [[ "$HTTP_IP_CODE" =~ ^(400|403|404|421|444)$ ]]; then
+        IP_HTTP_OK=1
+    fi
+
+    # Se porta 443 estiver ativa, testa também HTTPS (:443) com Host=IP
+    if ss -tulpn 2>/dev/null | grep -qE ":443\s"; then
+        HTTPS_IP_HDR=$(curl -skI --max-time 4 -H "Host: ${TEST_IP_HOST}" "https://127.0.0.1/" 2>/dev/null || true)
+        HTTPS_IP_CODE=$(echo "$HTTPS_IP_HDR" | head -1 | awk '{print $2}')
+        HTTPS_IP_LOC=$(echo "$HTTPS_IP_HDR" | grep -i '^location:' | head -1 | cut -d':' -f2- | tr -d '\r' | sed 's/^ *//')
+        if [[ "$HTTPS_IP_CODE" =~ ^30[1278]$ ]] && echo "$HTTPS_IP_LOC" | grep -qiE '^https://[^/]+' && ! echo "$HTTPS_IP_LOC" | grep -qiE "^https?://${TEST_IP_HOST//./\\.}([:/]|$)"; then
+            IP_HTTPS_OK=1
+        elif [[ "$HTTPS_IP_CODE" =~ ^(400|403|404|421|444)$ ]]; then
+            IP_HTTPS_OK=1
+        elif [ -n "$HTTPS_IP_CODE" ]; then
+            IP_HTTPS_OK=0
+        fi
     fi
 fi
 
-if [ "$IP_PURO_BLOQUEADO" -eq 1 ]; then
+if [ "$IP_HTTP_OK" -eq 1 ] && [ "$IP_HTTPS_OK" -eq 1 ]; then
+    DETALHE_IP="Teste real HTTP (${TEST_IP_HOST}) ➔ ${HTTP_IP_CODE}${HTTP_IP_LOC:+ ($HTTP_IP_LOC)}"
+    [ -n "$HTTPS_IP_CODE" ] && DETALHE_IP="${DETALHE_IP} | HTTPS ➔ ${HTTPS_IP_CODE}${HTTPS_IP_LOC:+ ($HTTPS_IP_LOC)}"
     check_result "PASS" \
-        "Acesso direto por IP puro bloqueado (forçado redirecionamento HTTPS)" \
-        "Qualquer tentativa de navegação via IP puro é redirecionada automaticamente para o domínio oficial."
+        "Acesso direto por IP puro bloqueado na prática (redirecionamento canônico ativo)" \
+        "$DETALHE_IP"
 else
-    check_result "WARN" \
-        "Acesso direto por IP puro não possui redirecionamento canônico forçado" \
-        "Visitantes que digitarem o IP direto podem tentar interagir fora do domínio SSL." \
-        "Execute a Opção 4 do menu para reconfigurar o SSL com proteção anti-IP."
+    CAUSA_IP="Teste real contra http://${TEST_IP_HOST}/ retornou HTTP ${HTTP_IP_CODE:-sem resposta}${HTTP_IP_LOC:+ ($HTTP_IP_LOC)}"
+    [ "$IP_HTTPS_OK" -eq 0 ] && CAUSA_IP="${CAUSA_IP} | https://${TEST_IP_HOST}/ retornou HTTP ${HTTPS_IP_CODE} (servindo conteúdo no IP)"
+    if [ -f /etc/apache2/conf-enabled/magnus-forcar-dominio.conf ] && ! grep -qi "InheritDownBefore" /etc/apache2/conf-enabled/magnus-forcar-dominio.conf 2>/dev/null; then
+        CAUSA_IP="${CAUSA_IP}. O arquivo magnus-forcar-dominio.conf existe, mas falta 'RewriteOptions InheritDownBefore' (o Apache 2.4 ignora RewriteRule global dentro de VirtualHosts sem essa diretiva)."
+    fi
+    check_result "FAIL" \
+        "Acesso direto por IP puro NÃO está bloqueado/redirecionado" \
+        "$CAUSA_IP" \
+        "Execute a Opção 4 do menu (Configurar SSL) para atualizar magnus-forcar-dominio.conf com RewriteOptions InheritDownBefore."
 fi
 
 # ---------------------------------------------------------------------
@@ -298,72 +336,54 @@ else
 fi
 
 # ---------------------------------------------------------------------
-# 8. Checagem de Atualização e Arquitetura do MagnusBilling 8
+# 8. Checagem AO VIVO de Versão, Patches e Arquitetura do MagnusBilling 8
 # ---------------------------------------------------------------------
-titulo "8. Versão, Patches e Compatibilidade de Arquitetura do MagnusBilling"
+titulo "8. Versão (Ao Vivo), Patches e Compatibilidade de Arquitetura"
 
-MB_DIR="/var/www/html/mbilling"
-STATE_FILE="/var/lib/magnus-utils/mb8-last-package.env"
-PACKAGE_URL="https://magnusbilling.org/download/MagnusBilling8-current.tar.gz"
 UPDATE_PENDENTE=0
 
-# Lê a versão real do banco (unix_socket ou /root/passwordMysql.log)
-LOCAL_DB_VER=""
-if mysql -u root -e "SELECT 1;" >/dev/null 2>&1; then
-    LOCAL_DB_VER=$(mysql -u root -N mbilling -e "SELECT config_value FROM pkg_configuration WHERE config_key = 'version' LIMIT 1;" 2>/dev/null | tr -d '[:space:]')
-elif [ -f "/root/passwordMysql.log" ]; then
-    DB_ROOT_PWD=$(cat /root/passwordMysql.log 2>/dev/null | tr -d '[:space:]')
-    LOCAL_DB_VER=$(MYSQL_PWD="$DB_ROOT_PWD" mysql -u root -N mbilling -e "SELECT config_value FROM pkg_configuration WHERE config_key = 'version' LIMIT 1;" 2>/dev/null | tr -d '[:space:]')
+if declare -f consultar_versao_mb8_ao_vivo >/dev/null 2>&1; then
+    consultar_versao_mb8_ao_vivo
 fi
 
-# Consulta metadados do pacote oficial compilado (Last-Modified / ETag)
-REMOTE_ETAG=""
-REMOTE_LAST_MOD=""
-if command -v curl >/dev/null 2>&1; then
-    PKG_HEADERS=$(curl -sSI --max-time 6 "$PACKAGE_URL" 2>/dev/null || true)
-    REMOTE_LAST_MOD=$(echo "$PKG_HEADERS" | grep -i '^last-modified:' | head -1 | cut -d':' -f2- | tr -d '\r' | sed 's/^ *//')
-    REMOTE_ETAG=$(echo "$PKG_HEADERS" | grep -i '^etag:' | head -1 | cut -d':' -f2- | tr -d '\r"' | sed 's/^ *//')
-fi
-
-LAST_APPLIED_ETAG=""
-if [ -f "$STATE_FILE" ]; then
-    # shellcheck disable=SC1090
-    source "$STATE_FILE" 2>/dev/null || true
-fi
-
-TARGET_DB_VER="${MB8_HOMOLOGATED_DB_VERSION:-8.0.0.27}"
-
-if [ -n "$LAST_APPLIED_ETAG" ] && [ -n "$REMOTE_ETAG" ]; then
-    if [ "$LAST_APPLIED_ETAG" = "$REMOTE_ETAG" ]; then
+case "${MB8_UPDATE_STATUS:-offline}" in
+    up_to_date)
         check_result "PASS" \
-            "MagnusBilling 8 atualizado no pacote oficial mais recente (versão ${LOCAL_DB_VER:-$TARGET_DB_VER})" \
-            "Pacote oficial aplicado: ${REMOTE_LAST_MOD:-mais recente} (sem patches pendentes)."
-    else
+            "MagnusBilling 8 atualizado com a versão oficial mais recente (v${MB8_LOCAL_DB_VER})" \
+            "Versão local: v${MB8_LOCAL_DB_VER} | Oficial ao vivo: v${MB8_LIVE_DB_VER:-$MB8_LOCAL_DB_VER}${MB8_LIVE_PKG_LAST_MOD:+ | Pacote: $MB8_LIVE_PKG_LAST_MOD}."
+        ;;
+    outdated_db)
         UPDATE_PENDENTE=1
         check_result "WARN" \
-            "Existe um pacote oficial mais recente do MagnusBilling 8 disponível" \
-            "Versão local no banco: ${LOCAL_DB_VER:-desconhecida} | Novo pacote publicado em: ${REMOTE_LAST_MOD:-recente}." \
+            "MagnusBilling 8 DESATUALIZADO (local: v${MB8_LOCAL_DB_VER} ➔ oficial ao vivo: v${MB8_LIVE_DB_VER})" \
+            "Há uma versão mais recente publicada no repositório oficial (pode conter correções críticas de segurança)." \
             "Execute a Opção 8 do menu (Atualizar MagnusBilling 8) durante uma janela de manutenção."
-    fi
-elif [ -n "$LOCAL_DB_VER" ]; then
-    # Compara versão semântica do banco com a versão homologada
-    MENOR_VER=$(printf '%s\n%s\n' "$TARGET_DB_VER" "$LOCAL_DB_VER" | sort -V | head -n1)
-    if [ "$MENOR_VER" = "$TARGET_DB_VER" ]; then
-        check_result "PASS" \
-            "MagnusBilling 8 na versão homologada (${LOCAL_DB_VER})" \
-            "Banco em dia com a versão de referência (${TARGET_DB_VER})${REMOTE_LAST_MOD:+ | Pacote oficial: $REMOTE_LAST_MOD}."
-    else
+        ;;
+    outdated_pkg)
         UPDATE_PENDENTE=1
         check_result "WARN" \
-            "MagnusBilling 8 desatualizado (local: ${LOCAL_DB_VER} / recomendada: ${TARGET_DB_VER})" \
-            "Versões anteriores podem conter vulnerabilidades ou bugs já corrigidos." \
+            "Novo pacote oficial do MagnusBilling 8 disponível (v${MB8_LOCAL_DB_VER})" \
+            "O arquivo MagnusBilling8-current.tar.gz foi republicado em ${MB8_LIVE_PKG_LAST_MOD:-data mais recente} após sua última atualização." \
             "Execute a Opção 8 do menu (Atualizar MagnusBilling 8) durante uma janela de manutenção."
-    fi
-else
-    check_result "WARN" \
-        "Não foi possível consultar a versão do MagnusBilling no banco de dados" \
-        "Verifique o serviço MariaDB ou execute a Opção 8 do menu para atualizar/validar."
-fi
+        ;;
+    not_installed)
+        check_result "WARN" \
+            "MagnusBilling 8 não detectado em /var/www/html/mbilling" \
+            "Versão oficial mais recente disponível: v${MB8_LIVE_DB_VER:-indisponível}." \
+            "Execute a Opção 1 do menu para instalar o MagnusBilling 8."
+        ;;
+    *)
+        if [ -n "${MB8_LOCAL_DB_VER:-}" ]; then
+            check_result "PASS" \
+                "MagnusBilling 8 local na versão v${MB8_LOCAL_DB_VER}" \
+                "Sem conexão com GitHub/magnusbilling.org no momento para checagem ao vivo."
+        else
+            check_result "WARN" \
+                "Não foi possível consultar a versão do MagnusBilling no banco de dados" \
+                "Verifique o serviço MariaDB ou execute a Opção 8 do menu para atualizar/validar."
+        fi
+        ;;
+esac
 
 # Auditoria de Mudança de Arquitetura em relação ao Baseline Homologado
 if declare -f verificar_compatibilidade_mb8 >/dev/null 2>&1; then

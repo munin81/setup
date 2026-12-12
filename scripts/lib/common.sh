@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — Funções comuns e compartilhadas
-# Versão: 2.4 (12/12/2026)
+# Versão: 2.5 (12/12/2026)
 # Função: Prover formatação, cores, funções úteis de validação e
 #         detector de mudanças de arquitetura do MagnusBilling 8
 # Autor: Comunidade MagnusBilling
@@ -39,6 +39,83 @@ backup_arquivo() {
   else
     warn "Arquivo $ARQ não encontrado para backup."
   fi
+}
+
+# =====================================================================
+# Detecção Dinâmica da Versão do MagnusBilling 8 (Local vs Oficial Ao Vivo)
+# =====================================================================
+# Preenche as variáveis globais:
+#   MB8_LOCAL_DB_VER, MB8_LIVE_DB_VER, MB8_LIVE_PKG_ETAG, MB8_LIVE_PKG_LAST_MOD,
+#   MB8_LAST_APPLIED_ETAG, MB8_UPDATE_STATUS (up_to_date|outdated_db|outdated_pkg|not_installed|offline)
+consultar_versao_mb8_ao_vivo() {
+  MB8_LOCAL_DB_VER=""
+  MB8_LIVE_DB_VER=""
+  MB8_LIVE_PKG_ETAG=""
+  MB8_LIVE_PKG_LAST_MOD=""
+  MB8_LAST_APPLIED_ETAG=""
+  MB8_UPDATE_STATUS="offline"
+
+  # 1. Versão instalada localmente no banco (unix_socket ou /root/passwordMysql.log)
+  if [ -d "/var/www/html/mbilling" ] && command -v mysql >/dev/null 2>&1; then
+    if mysql -u root -e "SELECT 1;" >/dev/null 2>&1; then
+      MB8_LOCAL_DB_VER=$(mysql -u root -N mbilling -e "SELECT config_value FROM pkg_configuration WHERE config_key = 'version' LIMIT 1;" 2>/dev/null | tr -d '[:space:]')
+    elif [ -f "/root/passwordMysql.log" ]; then
+      local _DB_PWD
+      _DB_PWD=$(cat /root/passwordMysql.log 2>/dev/null | tr -d '[:space:]')
+      MB8_LOCAL_DB_VER=$(MYSQL_PWD="$_DB_PWD" mysql -u root -N mbilling -e "SELECT config_value FROM pkg_configuration WHERE config_key = 'version' LIMIT 1;" 2>/dev/null | tr -d '[:space:]')
+    fi
+  else
+    MB8_UPDATE_STATUS="not_installed"
+  fi
+
+  # 2. Estado do último pacote aplicado via atualizar_mb8.sh (se existir)
+  local _STATE_FILE="/var/lib/magnus-utils/mb8-last-package.env"
+  if [ -f "$_STATE_FILE" ]; then
+    MB8_LAST_APPLIED_ETAG=$(grep -m1 '^LAST_APPLIED_ETAG=' "$_STATE_FILE" 2>/dev/null | cut -d'=' -f2- | tr -d '"\r ')
+  fi
+
+  # 3. Consulta ao vivo da versão mais recente oficial (UpdateMysqlCommand.php + tarball oficial)
+  if command -v curl >/dev/null 2>&1; then
+    local _UM_URL="https://raw.githubusercontent.com/${MB8_UPSTREAM_REPO}/${MB8_UPSTREAM_BRANCH}/protected/commands/UpdateMysqlCommand.php"
+    MB8_LIVE_DB_VER=$(curl -sSL --max-time 4 -H "User-Agent: MagnusUtils-VersionCheck" "$_UM_URL" 2>/dev/null \
+      | grep -oE "'8\.[0-9]+\.[0-9]+\.[0-9]+'" | tr -d "'" | sort -V | tail -n1)
+
+    local _PKG_HEADERS
+    _PKG_HEADERS=$(curl -sSI --max-time 4 "https://magnusbilling.org/download/MagnusBilling8-current.tar.gz" 2>/dev/null || true)
+    MB8_LIVE_PKG_LAST_MOD=$(echo "$_PKG_HEADERS" | grep -i '^last-modified:' | head -1 | cut -d':' -f2- | tr -d '\r' | sed 's/^ *//')
+    MB8_LIVE_PKG_ETAG=$(echo "$_PKG_HEADERS" | grep -i '^etag:' | head -1 | cut -d':' -f2- | tr -d '\r"' | sed 's/^ *//')
+  fi
+
+  # 4. Classificação do status
+  if [ "$MB8_UPDATE_STATUS" = "not_installed" ] || [ -z "$MB8_LOCAL_DB_VER" ]; then
+    [ -z "$MB8_LOCAL_DB_VER" ] && [ ! -d "/var/www/html/mbilling" ] && MB8_UPDATE_STATUS="not_installed"
+    return 0
+  fi
+
+  local _REF_VER="${MB8_LIVE_DB_VER:-$MB8_HOMOLOGATED_DB_VERSION}"
+  if [ -z "$MB8_LIVE_DB_VER" ] && [ -z "$MB8_LIVE_PKG_ETAG" ]; then
+    MB8_UPDATE_STATUS="offline"
+    return 0
+  fi
+
+  # Compara versão local vs versão oficial ao vivo
+  if [ -n "$_REF_VER" ]; then
+    local _MENOR_VER
+    _MENOR_VER=$(printf '%s\n%s\n' "$_REF_VER" "$MB8_LOCAL_DB_VER" | sort -V | head -n1)
+    if [ "$_MENOR_VER" != "$_REF_VER" ]; then
+      MB8_UPDATE_STATUS="outdated_db"
+      return 0
+    fi
+  fi
+
+  # Mesmo se a versão do banco for igual, verifica se saiu pacote compilado (ETag) mais recente
+  if [ -n "$MB8_LAST_APPLIED_ETAG" ] && [ -n "$MB8_LIVE_PKG_ETAG" ] && [ "$MB8_LAST_APPLIED_ETAG" != "$MB8_LIVE_PKG_ETAG" ]; then
+    MB8_UPDATE_STATUS="outdated_pkg"
+    return 0
+  fi
+
+  MB8_UPDATE_STATUS="up_to_date"
+  return 0
 }
 
 # =====================================================================

@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — setup.sh
-# Versão: 4.1 (12 de dezembro de 2026)
+# Versão: 4.2 (12 de dezembro de 2026)
 # Função: Painel de Controle Interativo para MagnusBilling 8 (Asterisk 20 + PJSIP)
 #         com suporte mantido apenas à migração MB7 -> MB8
 # Autor: Comunidade MagnusBilling
@@ -73,6 +73,14 @@ else
     titulo() { echo ""; echo -e "${NEGRITO}${AZUL}═══ $1 ═══${NC}"; }
 fi
 
+# Consulta ao vivo a versão local vs oficial do MB8 ao iniciar o painel (sem travar se offline)
+atualizar_status_versao_menu() {
+    if declare -f consultar_versao_mb8_ao_vivo >/dev/null 2>&1; then
+        consultar_versao_mb8_ao_vivo
+    fi
+}
+atualizar_status_versao_menu
+
 show_header() {
     clear
     echo -e "${NEGRITO}${AZUL}"
@@ -89,6 +97,23 @@ EOF_ASCII
     echo -e "${NC}"
     echo -e "  ${NEGRITO}Bem-vindo ao Magnus Utils${NC} — Automação e Gerenciamento VoIP (MagnusBilling 8)"
     echo -e "  ${AMARELO}⚠ Aviso: Suporte ao MagnusBilling 7 descontinuado (mantida apenas migração MB7 ➔ MB8).${NC}"
+    case "${MB8_UPDATE_STATUS:-}" in
+        up_to_date)
+            echo -e "  ${VERDE}✓ MagnusBilling 8: v${MB8_LOCAL_DB_VER}${NC} (atualizado com o oficial${MB8_LIVE_DB_VER:+ v$MB8_LIVE_DB_VER})"
+            ;;
+        outdated_db)
+            echo -e "  ${VERMELHO}${NEGRITO}⚠ ATUALIZAÇÃO DISPONÍVEL:${NC} Local ${NEGRITO}v${MB8_LOCAL_DB_VER}${NC} ➔ Oficial ${VERDE}${NEGRITO}v${MB8_LIVE_DB_VER}${NC} (use a Opção 8)"
+            ;;
+        outdated_pkg)
+            echo -e "  ${AMARELO}${NEGRITO}⚠ NOVO PACOTE OFICIAL DISPONÍVEL:${NC} v${MB8_LOCAL_DB_VER} (${MB8_LIVE_PKG_LAST_MOD:-mais recente} — use a Opção 8)"
+            ;;
+        not_installed)
+            echo -e "  ${AZUL}ℹ MagnusBilling 8 não detectado neste servidor${NC}${MB8_LIVE_DB_VER:+ (versão oficial mais recente: v$MB8_LIVE_DB_VER — use a Opção 1)}"
+            ;;
+        offline)
+            [ -n "${MB8_LOCAL_DB_VER:-}" ] && echo -e "  ${AZUL}ℹ MagnusBilling 8 local: v${MB8_LOCAL_DB_VER}${NC} (sem consulta remota no momento)"
+            ;;
+    esac
     echo ""
 }
 
@@ -160,6 +185,7 @@ while true; do
         # --- MENU PRINCIPAL: MAGNUSBILLING 8 ---
         1)
             bash "$PROJECT_DIR/scripts/instalacao/instalar_magnus.sh"
+            atualizar_status_versao_menu
             echo ""
             read -p "Pressione ENTER para voltar ao menu..."
             ;;
@@ -195,6 +221,7 @@ while true; do
             ;;
         8)
             bash "$PROJECT_DIR/scripts/manutencao/atualizar_mb8.sh"
+            atualizar_status_versao_menu
             echo ""
             read -p "Pressione ENTER para voltar ao menu..."
             ;;

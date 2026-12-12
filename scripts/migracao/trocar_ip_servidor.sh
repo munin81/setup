@@ -319,7 +319,7 @@ coletar_troncos_reg_local() {
 # =====================================================================
 capturar_baseline_remoto() {
   local DEFAULT_IP="${1:-}"
-  local DEFAULT_PORT="${2:-22022}"
+  local DEFAULT_PORT="${2:-22}"
   local DEFAULT_USER="${3:-root}"
 
   if [ -f "$BASELINE_DIR/meta.env" ]; then
@@ -559,7 +559,7 @@ monitorar_e_confirmar_cutover() {
       titulo "TEMPO DE SEGURANÇA ESGOTADO"
       warn "O relógio chegou a zero sem confirmação definitiva."
       warn "O sistema iniciou o retorno automático para o IP antigo (${CUTOVER_OLD_IP:-?})."
-      echo "  Aguarde alguns segundos e reconecte em: ssh -p ${CUTOVER_SSH_PORT:-22022} root@${CUTOVER_OLD_IP:-?}"
+      echo "  Aguarde alguns segundos e reconecte em: ssh -p ${CUTOVER_SSH_PORT:-22} root@${CUTOVER_OLD_IP:-?}"
       return 0
     fi
 
@@ -1084,7 +1084,7 @@ if [ -f "$BASELINE_DIR/meta.env" ]; then
   read -p "  Escolha [2]: " RESP_BASE
   RESP_BASE=${RESP_BASE:-2}
   if [ "$RESP_BASE" = "1" ]; then
-    capturar_baseline_remoto "${ORIGEM_IP:-}" "${ORIGEM_PORT:-22022}" "${ORIGEM_USER:-root}" || warn "Prosseguindo com o baseline salvo anteriormente."
+    capturar_baseline_remoto "${ORIGEM_IP:-}" "${ORIGEM_PORT:-22}" "${ORIGEM_USER:-root}" || warn "Prosseguindo com o baseline salvo anteriormente."
   fi
 else
   echo ""

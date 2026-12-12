@@ -1,7 +1,7 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — liberar_ip_firewall.sh
-# Versão: 1.0 (23/10/2026)
+# Versão: 1.1 (12/12/2026)
 # Função: Libera IP no firewall (firewalld/iptables) e fail2ban para migração e SSH
 # Autor: Comunidade MagnusBilling
 #
@@ -46,16 +46,22 @@ while [ -z "$LIB_IP" ] || ! valida_ip "$LIB_IP"; do
   LIB_IP=$(echo "$LIB_IP" | tr -d ' ')
 done
 
+# Detecta automaticamente a porta SSH real ativa neste servidor
+SSH_PORT_ATUAL=$(sshd -T 2>/dev/null | awk '/^port / {print $2; exit}')
+[ -z "$SSH_PORT_ATUAL" ] && SSH_PORT_ATUAL=$(grep -iE "^[[:space:]]*Port[[:space:]]+" /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2>/dev/null | awk '{print $NF}' | head -1)
+SSH_PORT_ATUAL=${SSH_PORT_ATUAL:-22}
+
 if [ "$MODO_RAPIDO" = "--ssh" ] || [ "$MODO_RAPIDO" = "1" ]; then
   OPCAO_PORTA=1
 elif [ "$MODO_RAPIDO" = "--all" ] || [ "$MODO_RAPIDO" = "2" ]; then
   OPCAO_PORTA=2
 else
   echo ""
+  info "Porta SSH detectada neste servidor: ${NEGRITO}TCP $SSH_PORT_ATUAL${NC}"
   info "Selecione o nível de liberação para o IP ${NEGRITO}$LIB_IP${NC}:"
-  echo "  1) SSH (portas 22 e 22022) — [Recomendado para migração]"
+  echo "  1) SSH (porta TCP $SSH_PORT_ATUAL) — [Recomendado para migração]"
   echo "  2) Acesso Total (todas as portas / Zona de Confiança) — [Ideal entre servidores confiáveis]"
-  echo "  3) SSH + MySQL (portas 22, 22022 e 3306) — [Migração + DBeaver/Admin]"
+  echo "  3) SSH + MySQL (portas TCP $SSH_PORT_ATUAL e 3306) — [Migração + DBeaver/Admin]"
   echo ""
   read -p "  Escolha a opção [1-3, padrão 1]: " OPCAO_PORTA
   OPCAO_PORTA=${OPCAO_PORTA:-1}
@@ -87,11 +93,9 @@ if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active firewalld >/de
 
   case "$OPCAO_PORTA" in
     1)
-      firewall-cmd --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"22\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
-      firewall-cmd --permanent --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"22\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
-      firewall-cmd --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"22022\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
-      firewall-cmd --permanent --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"22022\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
-      ok "Portas 22 e 22022/tcp liberadas para $LIB_IP no firewalld (runtime e permanente)."
+      firewall-cmd --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"$SSH_PORT_ATUAL\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
+      firewall-cmd --permanent --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"$SSH_PORT_ATUAL\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
+      ok "Porta SSH ($SSH_PORT_ATUAL/tcp) liberada para $LIB_IP no firewalld (runtime e permanente)."
       ;;
     2)
       firewall-cmd --zone=trusted --add-source="$LIB_IP" >/dev/null 2>&1 || true
@@ -99,13 +103,11 @@ if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active firewalld >/de
       ok "IP $LIB_IP adicionado à zona 'trusted' (acesso total) no firewalld (runtime e permanente)."
       ;;
     3)
-      firewall-cmd --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"22\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
-      firewall-cmd --permanent --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"22\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
-      firewall-cmd --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"22022\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
-      firewall-cmd --permanent --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"22022\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
+      firewall-cmd --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"$SSH_PORT_ATUAL\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
+      firewall-cmd --permanent --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"$SSH_PORT_ATUAL\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
       firewall-cmd --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"3306\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
       firewall-cmd --permanent --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$LIB_IP\" port port=\"3306\" protocol=\"tcp\" accept" >/dev/null 2>&1 || true
-      ok "Portas 22, 22022 e 3306/tcp liberadas para $LIB_IP no firewalld (runtime e permanente)."
+      ok "Portas $SSH_PORT_ATUAL e 3306/tcp liberadas para $LIB_IP no firewalld (runtime e permanente)."
       ;;
     *)
       erro "Opção inválida."
@@ -122,19 +124,17 @@ if [ $APLICOU -eq 0 ] && command -v iptables >/dev/null 2>&1; then
   info "Aplicando regra no iptables..."
   case "$OPCAO_PORTA" in
     1)
-      iptables -C INPUT -p tcp -s "$LIB_IP" --dport 22 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp -s "$LIB_IP" --dport 22 -j ACCEPT
-      iptables -C INPUT -p tcp -s "$LIB_IP" --dport 22022 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp -s "$LIB_IP" --dport 22022 -j ACCEPT
-      ok "Portas 22 e 22022/tcp liberadas no iptables."
+      iptables -C INPUT -p tcp -s "$LIB_IP" --dport "$SSH_PORT_ATUAL" -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp -s "$LIB_IP" --dport "$SSH_PORT_ATUAL" -j ACCEPT
+      ok "Porta SSH ($SSH_PORT_ATUAL/tcp) liberada no iptables."
       ;;
     2)
       iptables -C INPUT -s "$LIB_IP" -j ACCEPT 2>/dev/null || iptables -I INPUT -s "$LIB_IP" -j ACCEPT
       ok "Acesso total liberado para $LIB_IP no iptables."
       ;;
     3)
-      iptables -C INPUT -p tcp -s "$LIB_IP" --dport 22 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp -s "$LIB_IP" --dport 22 -j ACCEPT
-      iptables -C INPUT -p tcp -s "$LIB_IP" --dport 22022 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp -s "$LIB_IP" --dport 22022 -j ACCEPT
+      iptables -C INPUT -p tcp -s "$LIB_IP" --dport "$SSH_PORT_ATUAL" -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp -s "$LIB_IP" --dport "$SSH_PORT_ATUAL" -j ACCEPT
       iptables -C INPUT -p tcp -s "$LIB_IP" --dport 3306 -j ACCEPT 2>/dev/null || iptables -I INPUT -p tcp -s "$LIB_IP" --dport 3306 -j ACCEPT
-      ok "Portas 22, 22022 e 3306/tcp liberadas no iptables."
+      ok "Portas $SSH_PORT_ATUAL e 3306/tcp liberadas no iptables."
       ;;
   esac
 
@@ -156,7 +156,6 @@ echo ""
 echo -e "  O IP ${NEGRITO}$LIB_IP${NC} agora tem permissão de conexão neste servidor."
 echo ""
 echo "  Para testar a partir do outro servidor (MB8):"
-echo "    ssh -p 22022 root@<IP_DESTE_SERVIDOR>"
-echo "    (ou porta 22 se o SSH ainda estiver na porta padrão)"
+echo "    ssh -p $SSH_PORT_ATUAL root@<IP_DESTE_SERVIDOR>"
 echo ""
 exit 0

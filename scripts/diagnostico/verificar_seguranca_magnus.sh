@@ -93,7 +93,7 @@ if [ "$SSH_PORT" -eq 22 ]; then
     check_result "FAIL" \
         "Porta SSH está configurada na porta padrão 22" \
         "A porta 22 é o alvo primário de botnets, scanners automáticos e ataques de força bruta." \
-        "Execute a Opção 3 do menu para alterar a porta (recomendado: 22022)."
+        "Execute a Opção 3 do menu para alterar para uma porta customizada (ex: entre 10000 e 60000)."
 else
     check_result "PASS" \
         "Porta SSH alterada com sucesso (TCP $SSH_PORT)" \
@@ -500,7 +500,7 @@ else
     echo -e "  ${VERMELHO}${NEGRITO}══════════════════════════════════════════════════════════════════${NC}"
     echo ""
     echo "  Para deixar este MagnusBilling seguro conforme o padrão recomendado:"
-    [ "$SSH_PORT" -eq 22 ] && echo -e "    ${AMARELO}•${NC} Alterar a porta SSH da padrão 22 para 22022 (Opção 3 do menu)"
+    [ "$SSH_PORT" -eq 22 ] && echo -e "    ${AMARELO}•${NC} Alterar a porta SSH da padrão 22 para uma porta customizada (Opção 3 do menu)"
     [ "$SSH_ABERTO_GLOBAL" -eq 1 ] && echo -e "    ${AMARELO}•${NC} Restringir a porta SSH no firewall para seus IPs (Opção 3 do menu)"
     [ "$WEB_BLINDADA" -eq 0 ] && echo -e "    ${AMARELO}•${NC} Restringir o acesso ao painel Web apenas aos seus IPs (Opção 6 do menu)"
     [ "$UPDATE_PENDENTE" -eq 1 ] && echo -e "    ${AMARELO}•${NC} Atualizar o MagnusBilling 8 (Opção 9 do menu)"

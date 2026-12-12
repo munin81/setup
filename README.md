@@ -58,7 +58,7 @@ bash <(curl -sSL https://raw.githubusercontent.com/munin81/setup/main/setup.sh)
 | :---: | :--- | :--- |
 | **1** | `instalar_magnus.sh` | Instalação limpa oficial do MagnusBilling 8 (Asterisk 20 + PJSIP, Apache e `firewalld`). |
 | **2** | `configurar_horario_brasil.sh` | Verifica e sincroniza o fuso horário do Brasil (Brasília, Cuiabá, Manaus, Rio Branco, Noronha) em 4 camadas: Linux (`timedatectl`), PHP (`php.ini` + override `/etc/php/*/mods-available/magnusbilling.ini`), MariaDB e Asterisk, com opção de corrigir CDRs gravados com `+3h` (UTC). |
-| **3** | `blindar_ssh_magnus.sh` | Altera a porta SSH (padrão recomendado `22022`), restringe o acesso apenas aos IPs/blocos autorizados no `firewalld`/`iptables` e inclui *Deadman Switch* de 300s contra auto-bloqueio. |
+| **3** | `blindar_ssh_magnus.sh` | Altera a porta SSH para uma porta customizada, restringe o acesso apenas aos IPs/blocos autorizados no `firewalld`/`iptables` e inclui *Deadman Switch* de 300s contra auto-bloqueio. |
 | **4** | `configurar_ssl_mb8.sh` | Emite certificado SSL Let's Encrypt no Apache, bloqueia acesso direto por IP puro (HTTP e HTTPS), configura renovação automática e **já ativa o WebRTC / WSS (`:8089`) no Asterisk 20**. |
 | **5** | `limpar_url_magnus.sh` | Remove o sufixo `/mbilling` da URL, fazendo o painel responder diretamente na raiz (`https://dominio/`) mantendo compatibilidade retroativa com `/mbilling`. |
 | **6** | `blindar_web_magnus.sh` | Restringe o painel web no Apache apenas aos IPs/blocos administrativos autorizados (com página customizada ou `403 Forbidden` discreto para visitantes externos). |

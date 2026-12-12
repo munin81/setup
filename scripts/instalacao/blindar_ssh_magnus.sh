@@ -1,9 +1,9 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — blindar_ssh_magnus.sh
-# Versão: 2.1 (11 de dezembro de 2026)
+# Versão: 2.2 (12 de dezembro de 2026)
 # Função: Restringir o acesso SSH exclusivamente aos IPs cadastrados
-#         e permitir alteração segura da porta SSH (ex: 22022)
+#         e permitir alteração segura para uma porta SSH customizada
 #         (bloqueia/evita a conexão no firewall para qualquer IP não autorizado)
 # Autor: Comunidade MagnusBilling
 #
@@ -164,11 +164,20 @@ echo ""
 
 read -p "  Deseja alterar a porta SSH do servidor? [s/N]: " QUER_MUDAR_PORTA
 if [[ "$QUER_MUDAR_PORTA" =~ ^[Ss]$ ]]; then
-    read -p "  Informe a nova porta SSH [22022]: " DESIRED_PORT
-    TARGET_SSH_PORT=${DESIRED_PORT:-22022}
-    if ! [[ "$TARGET_SSH_PORT" =~ ^[0-9]+$ ]] || [ "$TARGET_SSH_PORT" -lt 1 ] || [ "$TARGET_SSH_PORT" -gt 65535 ]; then
-        erro "Porta inválida ('$TARGET_SSH_PORT'). Deve ser um número entre 1 e 65535."
-    fi
+    while true; do
+        read -p "  Informe a nova porta SSH customizada (ex: entre 10000 e 60000): " DESIRED_PORT
+        DESIRED_PORT=$(echo "$DESIRED_PORT" | tr -d '[:space:]')
+        if [ -z "$DESIRED_PORT" ]; then
+            warn "Digite uma porta numérica customizada (evite portas padrão conhecidas)."
+            continue
+        fi
+        if ! [[ "$DESIRED_PORT" =~ ^[0-9]+$ ]] || [ "$DESIRED_PORT" -lt 1024 ] || [ "$DESIRED_PORT" -gt 65535 ]; then
+            warn "Porta inválida ('$DESIRED_PORT'). Informe um número entre 1024 e 65535."
+            continue
+        fi
+        TARGET_SSH_PORT="$DESIRED_PORT"
+        break
+    done
 else
     TARGET_SSH_PORT="$CURRENT_SSH_PORT"
 fi

@@ -183,8 +183,8 @@ coletar_dados_origem() {
 
   ORIGEM_IP=$(echo "$ORIGEM_IP" | tr -d '[:space:]')
 
-  read -p "  Porta SSH da origem [${ORIGEM_PORT:-22022}]: " INPUT_PORT
-  ORIGEM_PORT=${INPUT_PORT:-${ORIGEM_PORT:-22022}}
+  read -p "  Porta SSH da origem [${ORIGEM_PORT:-22}]: " INPUT_PORT
+  ORIGEM_PORT=${INPUT_PORT:-${ORIGEM_PORT:-22}}
   ORIGEM_PORT=$(echo "$ORIGEM_PORT" | tr -d '[:space:]')
 
   read -p "  Usuário SSH da origem [${ORIGEM_USER:-root}]: " INPUT_USER

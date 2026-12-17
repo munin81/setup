@@ -70,7 +70,7 @@ bash <(curl -sSL https://raw.githubusercontent.com/munin81/setup/main/setup.sh)
 | **8** | `migrar_mb7_para_mb8.sh` | Migração automatizada `MB7 ➔ MB8` via SSH: modo não-invasivo na origem, dump e importação do banco, preservação de tabelas novas do MB8, execução do `UpdateMysql.php`, sanitização de `fromuser` em contas SIP dinâmicas, auto-healing de `extensions_magnus.conf`, sincronização de fuso horário e transferência de áudios/gravações via `rsync`. |
 | **9** | `atualizar_mb8.sh` | Atualização segura do MagnusBilling 8 via pacote oficial (`MagnusBilling8-current.tar.gz` / `update.sh`), com backup prévio completo, `UpdateMysql`, proteção de `extensions_magnus.conf`, ajuste de timezone do PHP, permissões corretas e smoke test pós-update. |
 | **10** | `trocar_ip_servidor.sh` | Cutover seguro de produção: captura baseline de ramais SIP online no servidor antigo, transfere o IP público para o servidor novo com **Deadman Switch real (mínimo 10 minutos, extensível em degraus de +5 min)** e painel comparativo em tempo real de ramais SIP e troncos (`confirmar-cutover`) antes de tornar a troca definitiva. |
-| **11** | `liberar_ip_firewall.sh` | Libera rapidamente o IP de outro servidor no `firewalld`, `iptables` e `fail2ban` (ideal antes de migrações via SSH/Rsync). |
+| **11** | `liberar_ip_firewall.sh` | Libera rapidamente um IP/CIDR no `firewalld`/`iptables`, `fail2ban` e/ou **Painel Web/API do Apache** (`magnus-blindagem.conf`, preservando os IPs existentes) — ideal para HUB, N8N, novo escritório e migrações. |
 | **12** | `desfazer_bloqueios_magnus.sh` | Reverte restrições de IP no painel Web e no SSH (com opção de restaurar a porta 22 ou manter a porta customizada). |
 
 ### WebRTC (Auxiliar), Manutenção de Banco, CDR e Sistema

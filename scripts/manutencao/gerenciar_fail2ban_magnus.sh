@@ -1,11 +1,11 @@
 #!/bin/bash
 # =====================================================================
 # Magnus Utilities — gerenciar_fail2ban_magnus.sh
-# Versão: 1.0 (28 de dezembro de 2026)
+# Versão: 1.1 (28 de dezembro de 2026)
 # Função: Gerenciar bloqueios (ban/unban) e Lista Branca (ignoreip) do
 #         Fail2ban no MagnusBilling 8 (PJSIP) e 7 (chan_sip), com
-#         detecção automática dos blocos /24 dos clientes registrados
-#         em /etc/fail2ban/jail.d/99-provedores-ignoreip.local
+#         detecção automática dos IPs exatos (/32) ou blocos /24 dos
+#         clientes registrados em /etc/fail2ban/jail.d/99-provedores-ignoreip.local
 #         (à prova de sobrescrita pelo cron do MagnusBilling).
 # Autor: Comunidade MagnusBilling
 #
@@ -184,25 +184,33 @@ ip_pertence_a_entrada() {
   fi
 }
 
-# Retorna 0 se o bloco /24 ($1, ex: 45.184.252.0/24) já está coberto pela lista ($2)
-bloco_ja_coberto() {
-  local BLOCO="$1"
+# Retorna 0 se o IP ou bloco ($1, ex: 45.184.252.26 ou 45.184.252.0/24) já está coberto pela lista ($2)
+entrada_ja_coberta() {
+  local ALVO="$1"
   local LISTA="$2"
-  local SAMPLE_IP="${BLOCO%/*}"
+  local ALVO_IP="${ALVO%/*}"
+  local ALVO_BITS=32
+  [[ "$ALVO" == */* ]] && ALVO_BITS="${ALVO#*/}"
+
   local ITEM
   for ITEM in $LISTA; do
-    if [ "$ITEM" = "$BLOCO" ]; then
+    if [ "$ITEM" = "$ALVO" ]; then
       return 0
     fi
-    # Se existe um superbloco (ex: /22 ou /20) cobrindo esse /24
+    # Se existe um bloco igual ou maior (menos bits na máscara) que cobre o alvo
     if [[ "$ITEM" == */* ]]; then
       local ITEM_BITS="${ITEM#*/}"
-      if [ "$ITEM_BITS" -le 24 ] 2>/dev/null && ip_pertence_a_entrada "$SAMPLE_IP" "$ITEM"; then
+      if [ "$ITEM_BITS" -le "$ALVO_BITS" ] 2>/dev/null && ip_pertence_a_entrada "$ALVO_IP" "$ITEM"; then
         return 0
       fi
     fi
   done
   return 1
+}
+
+# Compatibilidade com chamadas antigas
+bloco_ja_coberto() {
+  entrada_ja_coberta "$1" "$2"
 }
 
 # =====================================================================
@@ -336,22 +344,81 @@ desbanir_conflitos_com_whitelist() {
 }
 
 # =====================================================================
-# Coleta de Clientes SIP Registrados e Blocos /24
+# Coleta de Clientes SIP Registrados (IPs exatos ou Blocos /24)
 # =====================================================================
-# Retorna linhas no formato: "<qtd_ramais> <bloco_/24>" ordenadas do maior para o menor
-coletar_blocos_clientes_registrados() {
+# Extrai 1 IPv4 por contato/ramal registrado (sem truncamento de nomes longos!)
+coletar_ips_brutos_clientes() {
   if [ "$SIP_ENGINE" = "pjsip" ]; then
-    asterisk -rx "pjsip show contacts" 2>/dev/null \
-      | awk '$1 == "Contact:" && $2 !~ /^<Aor/ && ($4 == "Avail" || $4 == "NonQual" || $4 == "Created") { print $2 }' \
-      | grep -oE '@[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' \
-      | sed -E 's/@([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+/\1.0\/24/' \
-      | sort | uniq -c | sort -rn
+    local NOW_EPOCH
+    NOW_EPOCH=$(date +%s)
+
+    # Fonte 1 (Principal — nunca trunca usernames longos como P4599218198_101!):
+    # AstDB registrar/contact contém o JSON completo com "uri" (já reescrito pelo rewrite_contact=yes) e "expiration_time"
+    local DB_IPS
+    DB_IPS=$(asterisk -rx "database show registrar/contact" 2>/dev/null \
+      | sed -r 's/\x1B\[[0-9;]*[mK]//g' \
+      | awk -v now="$NOW_EPOCH" '
+        /\/registrar\/contact\// {
+          line = $0
+          if (match(line, /"expiration_time":"[0-9]+"/)) {
+            exp_s = substr(line, RSTART, RLENGTH)
+            gsub(/[^0-9]/, "", exp_s)
+            if (exp_s + 0 < now) next
+          }
+          ip = ""
+          if (match(line, /"uri":"[^"]*@[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/)) {
+            part = substr(line, RSTART, RLENGTH)
+            sub(/.*@/, "", part)
+            ip = part
+          } else if (match(line, /"via_addr":"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"/)) {
+            part = substr(line, RSTART, RLENGTH)
+            gsub(/[^0-9.]/, "", part)
+            ip = part
+          }
+          if (ip != "") print ip
+        }
+      ')
+
+    if [ -n "$DB_IPS" ]; then
+      printf '%s\n' "$DB_IPS"
+    else
+      # Fonte 2 (Fallback via pjsip show contacts — limpa códigos ANSI e ignora apenas Unavail/Removed)
+      asterisk -rx "pjsip show contacts" 2>/dev/null \
+        | sed -r 's/\x1B\[[0-9;]*[mK]//g' \
+        | grep -i "Contact:" \
+        | grep -v "<Aor" \
+        | grep -viE "[[:space:]](Unavail|Removed)([[:space:]]|$)" \
+        | grep -oE '@[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' \
+        | sed 's/^@//'
+    fi
   elif [ "$SIP_ENGINE" = "chan_sip" ]; then
     asterisk -rx "sip show peers" 2>/dev/null \
-      | awk 'NR > 1 && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $3 == "D" && $0 !~ /[[:space:]](UNREACHABLE|UNKNOWN)([[:space:]]|$)/ { print $2 }' \
+      | sed -r 's/\x1B\[[0-9;]*[mK]//g' \
+      | awk 'NR > 1 && $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ && $3 == "D" && $0 !~ /[[:space:]](UNREACHABLE|UNKNOWN)([[:space:]]|$)/ { print $2 }'
+  fi
+}
+
+# Retorna linhas no formato: "<qtd_ramais> <ip_ou_bloco>" ordenadas do maior para o menor
+# Uso: coletar_clientes_registrados [ip|cidr24]
+coletar_clientes_registrados() {
+  local MODO="${1:-ip}"
+  local IPS_RAW
+  IPS_RAW=$(coletar_ips_brutos_clientes)
+  [ -z "$IPS_RAW" ] && return 0
+
+  if [ "$MODO" = "cidr24" ]; then
+    printf '%s\n' "$IPS_RAW" \
       | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$/\1.0\/24/' \
       | sort | uniq -c | sort -rn
+  else
+    printf '%s\n' "$IPS_RAW" \
+      | sort | uniq -c | sort -rn
   fi
+}
+
+# Compatibilidade
+coletar_blocos_clientes_registrados() {
+  coletar_clientes_registrados "cidr24"
 }
 
 coletar_ips_troncos_fixos() {
@@ -365,14 +432,40 @@ coletar_ips_troncos_fixos() {
 }
 
 # =====================================================================
-# OPÇÃO 1: Sincronizar Blocos /24 dos Clientes Registrados
+# OPÇÃO 1: Sincronizar Clientes SIP Registrados (IP Exato ou Bloco /24)
 # =====================================================================
 sincronizar_clientes_registrados() {
-  titulo "SINCRONIZAR BLOCOS /24 DOS CLIENTES SIP REGISTRADOS"
+  local MODO_SYNC="${1:-}"
+  titulo "SINCRONIZAR CLIENTES SIP REGISTRADOS NO FAIL2BAN"
   echo ""
   info "Motor SIP detectado: ${NEGRITO}$SIP_ENGINE${NC}  |  Jail Fail2ban: ${NEGRITO}$JAIL_AST${NC}"
   info "Arquivo permanente:  ${NEGRITO}$LOCAL_IGNORE_FILE${NC}"
   echo ""
+
+  if [ -z "$MODO_SYNC" ]; then
+    if [ "$DRY_RUN" -eq 1 ] || [ "$AUTO_YES" -eq 1 ]; then
+      MODO_SYNC="ip"
+    else
+      echo "  Como deseja liberar os clientes registrados na Lista Branca permanente?"
+      echo -e "    ${NEGRITO}1)${NC} ${VERDE}Por IP exato de cada cliente (/32)${NC} — Mais seguro (libera só o IP real do cliente)"
+      echo -e "    ${NEGRITO}2)${NC} ${AZUL}Por Bloco /24 do provedor${NC} — Ideal para CGNAT / IP dinâmico (cobre todo o /24)"
+      echo ""
+      read -p "  Escolha [1]: " ESC_MODO
+      ESC_MODO=${ESC_MODO:-1}
+      case "$ESC_MODO" in
+        2) MODO_SYNC="cidr24" ;;
+        *) MODO_SYNC="ip" ;;
+      esac
+      echo ""
+    fi
+  fi
+
+  local LABEL_COL="IP DO CLIENTE"
+  local LABEL_TIPO="IP(s)"
+  if [ "$MODO_SYNC" = "cidr24" ]; then
+    LABEL_COL="BLOCO /24"
+    LABEL_TIPO="bloco(s) /24"
+  fi
 
   local WHITELIST_ATUAL
   WHITELIST_ATUAL=$(ler_ignoreip_atual)
@@ -380,7 +473,7 @@ sincronizar_clientes_registrados() {
   BANIDOS_ATUAIS=$(listar_banidos_kernel "f2b-$JAIL_AST")
 
   local BLOCOS_RAW
-  BLOCOS_RAW=$(coletar_blocos_clientes_registrados)
+  BLOCOS_RAW=$(coletar_clientes_registrados "$MODO_SYNC")
   if [ -z "$BLOCOS_RAW" ]; then
     warn "Nenhum ramal SIP registrado encontrado no Asterisk ($SIP_ENGINE) neste momento."
     return 0
@@ -392,26 +485,26 @@ sincronizar_clientes_registrados() {
   local JA_LIBERADOS=0
   local BANIDOS_ENCONTRADOS=0
 
-  echo -e "  ${NEGRITO}Blocos /24 com clientes registrados agora no Asterisk:${NC}"
+  echo -e "  ${NEGRITO}Clientes registrados agora no Asterisk (agrupados por $LABEL_COL):${NC}"
   echo ""
-  printf "    %-6s %-20s %-18s %s\n" "RAMAIS" "BLOCO /24" "STATUS WHITELIST" "ALERTA BANIDOS"
+  printf "    %-6s %-20s %-18s %s\n" "RAMAIS" "$LABEL_COL" "STATUS WHITELIST" "ALERTA BANIDOS"
   echo "    ─────────────────────────────────────────────────────────────────────"
 
-  while read -r QTD BLOCO; do
-    [ -z "$BLOCO" ] && continue
-    # Ignora redes privadas (10., 172.16-31., 192.168., 100.64., 127.)
-    if [[ "$BLOCO" =~ ^(127\.|10\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|172\.(1[6-9]|2[0-9]|3[01])\.) ]]; then
+  while read -r QTD ENTRADA; do
+    [ -z "$ENTRADA" ] && continue
+    # Ignora redes privadas/loopback (10., 172.16-31., 192.168., 100.64-127., 127.)
+    if [[ "$ENTRADA" =~ ^(127\.|10\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|172\.(1[6-9]|2[0-9]|3[01])\.) ]]; then
       continue
     fi
     TOTAL_BLOCOS=$((TOTAL_BLOCOS + 1))
 
-    # Verifica se existe algum IP desse /24 banido agora!
+    # Verifica se existe algum IP desse cliente/bloco banido agora!
     local BAN_MATCH=""
     if [ -n "$BANIDOS_ATUAIS" ]; then
       local BIP
       while IFS= read -r BIP; do
         [ -z "$BIP" ] && continue
-        if ip_pertence_a_entrada "$BIP" "$BLOCO"; then
+        if ip_pertence_a_entrada "$BIP" "$ENTRADA"; then
           BAN_MATCH="${BAN_MATCH}${BIP} "
           BANIDOS_ENCONTRADOS=$((BANIDOS_ENCONTRADOS + 1))
         fi
@@ -421,33 +514,28 @@ sincronizar_clientes_registrados() {
     local ALERT_TXT=""
     [ -n "$BAN_MATCH" ] && ALERT_TXT="${VERMELHO}BANIDO AGORA: ${BAN_MATCH}${NC}"
 
-    if bloco_ja_coberto "$BLOCO" "$WHITELIST_ATUAL"; then
+    if entrada_ja_coberta "$ENTRADA" "$WHITELIST_ATUAL"; then
       JA_LIBERADOS=$((JA_LIBERADOS + 1))
-      printf "    %-6s %-20s ${VERDE}%-18s${NC} %b\n" "$QTD" "$BLOCO" "✓ Já liberado" "$ALERT_TXT"
+      printf "    %-6s %-20s ${VERDE}%-18s${NC} %b\n" "$QTD" "$ENTRADA" "✓ Já liberado" "$ALERT_TXT"
     else
-      NOVOS_BLOCOS+=("$BLOCO")
-      [ "$QTD" -ge 2 ] 2>/dev/null && NOVOS_BLOCOS_2PLUS+=("$BLOCO")
-      printf "    %-6s %-20s ${AMARELO}%-18s${NC} %b\n" "$QTD" "$BLOCO" "+ NOVO" "$ALERT_TXT"
+      NOVOS_BLOCOS+=("$ENTRADA")
+      [ "$QTD" -ge 2 ] 2>/dev/null && NOVOS_BLOCOS_2PLUS+=("$ENTRADA")
+      printf "    %-6s %-20s ${AMARELO}%-18s${NC} %b\n" "$QTD" "$ENTRADA" "+ NOVO" "$ALERT_TXT"
     fi
   done <<< "$BLOCOS_RAW"
 
   echo ""
-  echo "  Resumo: ${TOTAL_BLOCOS} bloco(s) /24 ativos | ${JA_LIBERADOS} já protegidos | ${#NOVOS_BLOCOS[@]} novo(s)"
-  [ "$BANIDOS_ENCONTRADOS" -gt 0 ] && warn "ATENÇÃO: Foram detectados $BANIDOS_ENCONTRADOS IP(s) banidos dentro de blocos com clientes ativos!"
+  echo "  Resumo: ${TOTAL_BLOCOS} ${LABEL_TIPO} ativos | ${JA_LIBERADOS} já protegidos | ${#NOVOS_BLOCOS[@]} novo(s)"
+  [ "$BANIDOS_ENCONTRADOS" -gt 0 ] && warn "ATENÇÃO: Foram detectados $BANIDOS_ENCONTRADOS IP(s) banidos que pertencem a clientes ativos!"
 
   # Verifica também troncos com IP fixo
   local TRONCOS_NOVOS=()
   local TIP
   for TIP in $(coletar_ips_troncos_fixos); do
     [ -z "$TIP" ] && continue
-    local COBERTO=0
-    local E
-    for E in $WHITELIST_ATUAL; do
-      if ip_pertence_a_entrada "$TIP" "$E"; then
-        COBERTO=1; break
-      fi
-    done
-    [ "$COBERTO" -eq 0 ] && TRONCOS_NOVOS+=("$TIP")
+    if ! entrada_ja_coberta "$TIP" "$WHITELIST_ATUAL"; then
+      TRONCOS_NOVOS+=("$TIP")
+    fi
   done
 
   if [ "${#TRONCOS_NOVOS[@]}" -gt 0 ]; then
@@ -463,7 +551,7 @@ sincronizar_clientes_registrados() {
 
   if [ "${#NOVOS_BLOCOS[@]}" -eq 0 ] && [ "${#TRONCOS_NOVOS[@]}" -eq 0 ] && [ "$BANIDOS_ENCONTRADOS" -eq 0 ]; then
     echo ""
-    ok "Todos os blocos de clientes registrados e troncos já estão protegidos no Fail2ban!"
+    ok "Todos os clientes registrados e troncos já estão protegidos no Fail2ban!"
     return 0
   fi
 
@@ -473,11 +561,11 @@ sincronizar_clientes_registrados() {
   else
     echo ""
     echo "  O que deseja liberar no Fail2ban permanente ($LOCAL_IGNORE_FILE)?"
-    echo -e "    ${NEGRITO}1)${NC} Liberar TODOS os ${#NOVOS_BLOCOS[@]} bloco(s) /24 novos + troncos fixos (e desbanir eventuais presos)"
+    echo -e "    ${NEGRITO}1)${NC} Liberar TODOS os ${#NOVOS_BLOCOS[@]} ${LABEL_TIPO} novos + troncos fixos (e desbanir eventuais presos)"
     if [ "${#NOVOS_BLOCOS_2PLUS[@]}" -gt 0 ] && [ "${#NOVOS_BLOCOS_2PLUS[@]}" -lt "${#NOVOS_BLOCOS[@]}" ]; then
-      echo -e "    ${NEGRITO}2)${NC} Liberar apenas os ${#NOVOS_BLOCOS_2PLUS[@]} bloco(s) com 2 ou mais ramais + troncos fixos"
+      echo -e "    ${NEGRITO}2)${NC} Liberar apenas os ${#NOVOS_BLOCOS_2PLUS[@]} ${LABEL_TIPO} com 2 ou mais ramais + troncos fixos"
     fi
-    echo -e "    ${NEGRITO}3)${NC} Escolher manualmente (digitar os blocos desejados)"
+    echo -e "    ${NEGRITO}3)${NC} Escolher manualmente (digitar os IPs/blocos desejados)"
     echo -e "    ${NEGRITO}0)${NC} Cancelar e não alterar nada"
     echo ""
     read -p "  Escolha [1]: " OPT_SYNC
@@ -491,7 +579,7 @@ sincronizar_clientes_registrados() {
         ADICIONAR_LISTA="${NOVOS_BLOCOS_2PLUS[*]} ${TRONCOS_NOVOS[*]}"
         ;;
       3)
-        read -p "  Informe os IPs/blocos separados por espaço (ex: 45.184.252.0/24 179.43.19.0/24): " MANUAL_LIST
+        read -p "  Informe os IPs/blocos separados por espaço (ex: 1.2.3.4 1.2.3.0/24): " MANUAL_LIST
         local M
         for M in $MANUAL_LIST; do
           if validar_ip_ou_cidr "$M"; then
@@ -524,7 +612,7 @@ sincronizar_clientes_registrados() {
 
   if [ "$ADICIONADOS" -gt 0 ] || [ ! -f "$LOCAL_IGNORE_FILE" ]; then
     salvar_ignoreip_local "$NOVA_LISTA"
-    ok "$ADICIONADOS novo(s) bloco(s)/IP(s) gravado(s) em $LOCAL_IGNORE_FILE."
+    ok "$ADICIONADOS novo(s) registro(s) gravado(s) em $LOCAL_IGNORE_FILE."
   fi
 
   desbanir_conflitos_com_whitelist "$NOVA_LISTA"
@@ -762,16 +850,25 @@ desbanir_ip_interativo() {
   done
 
   echo ""
-  read -p "  Deseja adicionar o(s) bloco(s) /24 desse(s) IP(s) na Lista Branca permanente para não cair de novo? [s/N]: " RESP_WL
-  if [[ "$RESP_WL" =~ ^[Ss]$ ]]; then
-    local WHITELIST_ATUAL NOVA_LISTA BLOCO_24
+  echo "  Deseja adicionar esse(s) IP(s) na Lista Branca permanente para não cair de novo?"
+  echo -e "    ${NEGRITO}1)${NC} Apenas o IP exato (/32) — mais seguro"
+  echo -e "    ${NEGRITO}2)${NC} O bloco /24 inteiro — ideal para CGNAT"
+  echo -e "    ${NEGRITO}0)${NC} Não adicionar agora"
+  read -p "  Escolha [0]: " RESP_WL
+  RESP_WL=${RESP_WL:-0}
+  if [ "$RESP_WL" = "1" ] || [ "$RESP_WL" = "2" ]; then
+    local WHITELIST_ATUAL NOVA_LISTA ALVO_WL
     WHITELIST_ATUAL=$(ler_ignoreip_atual)
     NOVA_LISTA="$WHITELIST_ATUAL"
     for IP in "${IPS_PARA_DESBANIR[@]}"; do
-      BLOCO_24=$(echo "$IP" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$/\1.0\/24/')
-      if ! bloco_ja_coberto "$BLOCO_24" "$NOVA_LISTA"; then
-        NOVA_LISTA="$NOVA_LISTA $BLOCO_24"
-        ok "Adicionado bloco permanente: $BLOCO_24"
+      if [ "$RESP_WL" = "2" ]; then
+        ALVO_WL=$(echo "$IP" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$/\1.0\/24/')
+      else
+        ALVO_WL="$IP"
+      fi
+      if ! entrada_ja_coberta "$ALVO_WL" "$NOVA_LISTA"; then
+        NOVA_LISTA="$NOVA_LISTA $ALVO_WL"
+        ok "Adicionado na Lista Branca permanente: $ALVO_WL"
       fi
     done
     salvar_ignoreip_local "$NOVA_LISTA"
@@ -834,26 +931,26 @@ auditoria_fail2ban() {
 if [ "$MODE_CHECK_MENU" -eq 1 ]; then
   _WL=$(ler_ignoreip_atual)
   _BAN=$(listar_banidos_kernel "f2b-$JAIL_AST")
-  _BLOCOS=$(coletar_blocos_clientes_registrados)
+  _IPS=$(coletar_clientes_registrados "ip")
   _TOT=0; _NOVOS=0; _BAN_CLI=0
-  while read -r _QTD _BL; do
-    [ -z "$_BL" ] && continue
-    if [[ "$_BL" =~ ^(127\.|10\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|172\.(1[6-9]|2[0-9]|3[01])\.) ]]; then
+  while read -r _QTD _IP; do
+    [ -z "$_IP" ] && continue
+    if [[ "$_IP" =~ ^(127\.|10\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.|172\.(1[6-9]|2[0-9]|3[01])\.) ]]; then
       continue
     fi
     _TOT=$((_TOT + 1))
-    if ! bloco_ja_coberto "$_BL" "$_WL"; then
+    if ! entrada_ja_coberta "$_IP" "$_WL"; then
       _NOVOS=$((_NOVOS + 1))
     fi
     if [ -n "$_BAN" ]; then
       while IFS= read -r _BIP; do
         [ -z "$_BIP" ] && continue
-        if ip_pertence_a_entrada "$_BIP" "$_BL"; then
+        if [ "$_BIP" = "$_IP" ]; then
           _BAN_CLI=$((_BAN_CLI + 1))
         fi
       done <<< "$_BAN"
     fi
-  done <<< "$_BLOCOS"
+  done <<< "$_IPS"
   echo "F2B_TOTAL_BLOCOS=$_TOT F2B_NOVOS_BLOCOS=$_NOVOS F2B_BANIDOS_CLIENTES=$_BAN_CLI F2B_LOCAL_OK=$([ -f "$LOCAL_IGNORE_FILE" ] && echo 1 || echo 0)"
   exit 0
 fi
@@ -890,7 +987,7 @@ while true; do
   fi
   echo ""
   echo "  Escolha uma opção:"
-  echo -e "    ${NEGRITO}1)${NC} Sincronizar clientes registrados (detectar e liberar todos os blocos /24 no Fail2ban)"
+  echo -e "    ${NEGRITO}1)${NC} Sincronizar clientes registrados (liberar por IP exato /32 ou Bloco /24 no Fail2ban)"
   echo -e "    ${NEGRITO}2)${NC} Adicionar IP ou bloco /24 na Lista Branca permanente (liberar + desbanir)"
   echo -e "    ${NEGRITO}3)${NC} Remover IP ou bloco da Lista Branca permanente"
   echo -e "    ${NEGRITO}4)${NC} Bloquear (BANIR) um IP manualmente agora"

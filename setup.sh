@@ -129,11 +129,11 @@ EOF_ASCII
             ;;
     esac
     if [ "${F2B_BANIDOS_CLIENTES:-0}" -gt 0 ] 2>/dev/null; then
-        echo -e "  ${VERMELHO}${NEGRITO}⚠ FAIL2BAN ALERTA:${NC} ${F2B_BANIDOS_CLIENTES} IP(s) banido(s) em blocos de clientes ativos + ${F2B_NOVOS_BLOCOS} bloco(s) novo(s) (use a Opção 19)"
+        echo -e "  ${VERMELHO}${NEGRITO}⚠ FAIL2BAN ALERTA:${NC} ${F2B_BANIDOS_CLIENTES} IP(s) de clientes ativos BANIDOS + ${F2B_NOVOS_BLOCOS} IP(s) novo(s) (use a Opção 19)"
     elif [ "${F2B_NOVOS_BLOCOS:-0}" -gt 0 ] 2>/dev/null; then
-        echo -e "  ${AMARELO}${NEGRITO}⚠ Fail2ban SIP:${NC} ${F2B_NOVOS_BLOCOS} bloco(s) /24 de clientes registrados ainda fora da Lista Branca (use a Opção 19)"
+        echo -e "  ${AMARELO}${NEGRITO}⚠ Fail2ban SIP:${NC} ${F2B_NOVOS_BLOCOS} IP(s) de clientes registrados ainda fora da Lista Branca (use a Opção 19)"
     elif [ "${F2B_TOTAL_BLOCOS:-0}" -gt 0 ] 2>/dev/null && [ "${F2B_LOCAL_OK:-0}" -eq 1 ]; then
-        echo -e "  ${VERDE}✓ Fail2ban SIP:${NC} Todos os ${F2B_TOTAL_BLOCOS} bloco(s) /24 de clientes registrados estão na Lista Branca permanente"
+        echo -e "  ${VERDE}✓ Fail2ban SIP:${NC} Todos os ${F2B_TOTAL_BLOCOS} IP(s) de clientes registrados estão protegidos na Lista Branca"
     fi
     echo ""
 }

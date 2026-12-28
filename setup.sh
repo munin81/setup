@@ -79,7 +79,21 @@ atualizar_status_versao_menu() {
         consultar_versao_mb8_ao_vivo
     fi
 }
+
+# Verifica periodicamente (ao abrir o setup) se há novos blocos /24 de clientes SIP fora do ignoreip .local
+atualizar_status_fail2ban_menu() {
+    F2B_TOTAL_BLOCOS=0; F2B_NOVOS_BLOCOS=0; F2B_BANIDOS_CLIENTES=0; F2B_LOCAL_OK=0
+    if [ -f "$PROJECT_DIR/scripts/manutencao/gerenciar_fail2ban_magnus.sh" ] && command -v fail2ban-client >/dev/null 2>&1 && command -v asterisk >/dev/null 2>&1; then
+        local _OUT
+        _OUT=$(timeout 4 bash "$PROJECT_DIR/scripts/manutencao/gerenciar_fail2ban_magnus.sh" --check-menu 2>/dev/null || true)
+        if [[ "$_OUT" == *"F2B_TOTAL_BLOCOS="* ]]; then
+            eval "$_OUT" 2>/dev/null || true
+        fi
+    fi
+}
+
 atualizar_status_versao_menu
+atualizar_status_fail2ban_menu
 
 show_header() {
     clear
@@ -114,6 +128,13 @@ EOF_ASCII
             [ -n "${MB8_LOCAL_DB_VER:-}" ] && echo -e "  ${AZUL}ℹ MagnusBilling 8 local: v${MB8_LOCAL_DB_VER}${NC} (sem consulta remota no momento)"
             ;;
     esac
+    if [ "${F2B_BANIDOS_CLIENTES:-0}" -gt 0 ] 2>/dev/null; then
+        echo -e "  ${VERMELHO}${NEGRITO}⚠ FAIL2BAN ALERTA:${NC} ${F2B_BANIDOS_CLIENTES} IP(s) banido(s) em blocos de clientes ativos + ${F2B_NOVOS_BLOCOS} bloco(s) novo(s) (use a Opção 19)"
+    elif [ "${F2B_NOVOS_BLOCOS:-0}" -gt 0 ] 2>/dev/null; then
+        echo -e "  ${AMARELO}${NEGRITO}⚠ Fail2ban SIP:${NC} ${F2B_NOVOS_BLOCOS} bloco(s) /24 de clientes registrados ainda fora da Lista Branca (use a Opção 19)"
+    elif [ "${F2B_TOTAL_BLOCOS:-0}" -gt 0 ] 2>/dev/null && [ "${F2B_LOCAL_OK:-0}" -eq 1 ]; then
+        echo -e "  ${VERDE}✓ Fail2ban SIP:${NC} Todos os ${F2B_TOTAL_BLOCOS} bloco(s) /24 de clientes registrados estão na Lista Branca permanente"
+    fi
     echo ""
 }
 
@@ -167,11 +188,13 @@ show_menu() {
     echo -e "    ${AZUL}↳${NC} Exporta histórico de chamadas (CDR) por usuário e período."
     echo -e " ${NEGRITO}18.${NC} Trocar Senha do Painel Web (root / usuário)"
     echo -e "    ${AZUL}↳${NC} Altera com segurança a senha de acesso web do MagnusBilling."
+    echo -e " ${NEGRITO}19.${NC} Gerenciar Fail2ban SIP (Sincronizar Clientes, Whitelist, Ban/Unban)"
+    echo -e "    ${AZUL}↳${NC} Libera blocos /24 dos clientes registrados (.local) e facilita banir/desbanir IPs."
     echo ""
     echo "=================================================================="
     echo -e " ${NEGRITO}[0]${NC} Sair"
     echo "=================================================================="
-    read -p "Opção [1-18 ou 0]: " OPTION
+    read -p "Opção [1-19 ou 0]: " OPTION
 }
 
 while true; do
@@ -268,6 +291,12 @@ while true; do
             ;;
         18)
             bash "$PROJECT_DIR/scripts/manutencao/alterar_senha_web.sh"
+            echo ""
+            read -p "Pressione ENTER para voltar ao menu..."
+            ;;
+        19)
+            bash "$PROJECT_DIR/scripts/manutencao/gerenciar_fail2ban_magnus.sh"
+            atualizar_status_fail2ban_menu
             echo ""
             read -p "Pressione ENTER para voltar ao menu..."
             ;;

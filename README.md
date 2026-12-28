@@ -82,6 +82,7 @@ bash <(curl -sSL https://raw.githubusercontent.com/munin81/setup/main/setup.sh)
 | **16** | `criar_usuario_db.sh` | Criação segura de usuário MySQL/MariaDB remoto restrito por IP (para DBeaver, BI ou automações) com `mysql_native_password` e liberação no firewall. |
 | **17** | `gerar_csv_cdr.sh` | Exportação rápida de relatórios CSV de CDR filtrados por cliente e período. |
 | **18** | `alterar_senha_web.sh` | Alteração direta e segura da senha de qualquer usuário do painel web (`pkg_user`) via banco de dados. |
+| **19** | `gerenciar_fail2ban_magnus.sh` | Gerenciador completo do Fail2ban SIP: detecta automaticamente todos os blocos `/24` dos clientes SIP registrados (e avisa no banner do `setup.sh` sempre que surgir um bloco novo), grava na Lista Branca permanente `/etc/fail2ban/jail.d/99-provedores-ignoreip.local` (à prova do cron do Magnus) e facilita incluir/remover bloqueios (`banip`/`unbanip`) com proteção contra auto-bloqueio. |
 
 ---
 
